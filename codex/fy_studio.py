@@ -125,6 +125,10 @@ def run_ai(folder, script, *args):
         check=False,
     )
     if result.returncode:
+        if "No Metal device available" in result.stderr:
+            raise ValueError(
+                "当前会话无法使用 Mac 图形处理器（Metal）。请在本机项目中允许本次制作命令使用图形处理器后重试。"
+            )
         text = (result.stderr or result.stdout).strip().splitlines()
         raise ValueError(
             "本地生成失败，请检查安装或输入素材。" + (text[-1][:350] if text else "")
