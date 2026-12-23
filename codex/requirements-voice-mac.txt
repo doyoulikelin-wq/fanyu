@@ -1,0 +1,6 @@
+mlx-audio==0.6.12
+mlx==0.32.5
+mlx-metal==0.32.5
+transformers==5.27.1
+numpy==2.5.5
+huggingface-hub==2.7.0

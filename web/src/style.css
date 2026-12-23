@@ -1632,7 +1632,32 @@ details ol {
 details ol {
   padding-left: 1.4em;
 }
+.studio-steps {
+  padding-left: 1.6em;
+  overflow-wrap: anywhere;
+}
+.studio-steps li::marker {
+  color: var(--blue);
+  font-weight: 700;
+}
+.studio-steps p {
+  margin-top: 5px;
+  font-size: 14px;
+  color: #536987;
+}
+.studio-steps .primary,
+.studio-steps .secondary {
+  margin-top: 10px;
+}
+.studio-steps .between {
+  margin-top: 8px;
+  background: var(--pale);
+  padding: 6px 12px;
+  border-radius: 12px;
+  gap: 0 12px;
+}
 .token {
+  overflow-wrap: anywhere;
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }

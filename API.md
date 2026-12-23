@@ -94,5 +94,6 @@
 | `POST /manage/tokens` | name。返回 id 和仅本次显示的 token |
 | `DELETE /manage/tokens/{id}` | 撤销令牌 |
 | `GET /manage/connector` | 下载不含凭据的 Codex 接入包 |
+| `GET /manage/studio` | 管理员网页会话下载 FanyuStudio.zip，包含本地制作技能、安装脚本及虚构演示素材。员工及 API 令牌无法下载 |
 | `POST /users/{id}/reset` | 为员工生成 30 分钟有效的临时恢复码 |
 | `PATCH /users/{id}` | active 布尔值，停用时注销该员工的全部会话 |

@@ -1,12 +1,15 @@
 """Account lifecycle with Flask clients representing different devices."""
 
+from io import BytesIO
 from time import time
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 
 from server import auth
 from server.app import bootstrap, create_app
+from server.studio_package import FILES
 
 ROOT = "/fy/api"
 LOGIN = ROOT + "/auth/login"
@@ -160,3 +163,29 @@ def test_codex_token_not_revealed_and_invalidated_after_password_change(boss):
     ok(boss.post(PASSWORD, json=change))
     assert cli.get(ME).status_code == 401
     assert ok(boss.get(MANAGE))["tokens"] == []
+
+
+def test_studio_download_requires_admin_browser_and_packages_portable_project(boss):
+    url = MANAGE + "/studio"
+    employee = boss.application.test_client()
+    assert employee.get(url).status_code == 401
+    ok(employee.post(REGISTER, json=EMPLOYEE))
+    assert employee.get(url).status_code == 403
+    token = ok(boss.post(MANAGE + "/tokens", json={"name": "测试机"}))["token"]
+    cli = boss.application.test_client(use_cookies=False)
+    assert cli.get(url, headers={"Authorization": "Bearer " + token}).status_code == 403
+
+    response = boss.get(url)
+    assert response.status_code == 200
+    assert response.mimetype == "application/zip"
+    assert "attachment; filename=FanyuStudio.zip" in response.headers["Content-Disposition"]
+    assert token.encode() not in response.data
+    with ZipFile(BytesIO(response.data)) as archive:
+        assert archive.namelist() == ["FanyuStudio/" + name for name in FILES]
+        assert archive.read("FanyuStudio/.agents/skills/fanyu-studio/SKILL.md")
+        assert archive.read("FanyuStudio/演示/参考音.wav").startswith(b"RIFF")
+        for action in ("首次安装", "更换绑定"):
+            launcher = archive.getinfo(f"FanyuStudio/{action}-Mac.command")
+            assert (launcher.external_attr >> 16) & 0o111 == 0o111
+            cmd = archive.read(f"FanyuStudio/{action}-Windows.cmd")
+            assert b"\r\n" in cmd and b"\n" not in cmd.replace(b"\r\n", b"")

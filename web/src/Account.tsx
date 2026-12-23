@@ -170,7 +170,7 @@ function AccountAction({
               label={action === 'token' ? '访问令牌' : '新的个人恢复码'}
               desc={
                 action === 'token'
-                  ? '仅此一次显示。仅在自己的电脑里配置，不要把令牌粘贴到聊天或发给其他人。'
+                  ? '仅显示一次。请复制到自己电脑的绑定窗口，不要发给 Codex 或其他人。'
                   : '已更新。旧恢复码已失效，请妥善保存新码。'
               }
             />
@@ -257,6 +257,8 @@ function AccountAction({
     </Sheet>
   )
 }
+const demoPrompt = '检查方育工作室，做一条演示片'
+
 function AdminSettings({ showInvite }: { showInvite: boolean }) {
   const { data, error, retry } = useLoad<Settings>('/manage')
   const [action, setAction] = useState<Action>()
@@ -289,29 +291,63 @@ function AdminSettings({ showInvite }: { showInvite: boolean }) {
       <section className="panel stack connector">
         <h2 className="inline">
           <Plug size={21} />
-          Codex 接入
+          方育工作室 · Codex 接入
         </h2>
         <p className="muted">
-          将团队的素材、灵感和成片接入你电脑上的 Codex。每台电脑使用单独令牌，随时可撤销。
+          首次安装请用电脑。装好后，可以用手机发任务，在本站「成片库」审片。
         </p>
-        <div className="row wrap">
-          <a className="secondary" href={API + '/manage/connector'} download>
+        <ol className="studio-steps stack">
+          <li>
+            <b>在电脑上下载并解压</b>
+            <p>支持 Apple 芯片的 Mac（macOS 14 及以上）和 Windows x64。手机可以发任务和审片。</p>
+            <a className="primary" href={API + '/manage/studio'} download>
+              <ArrowDownToLine size={18} />
+              下载方育工作室
+            </a>
+            <p>安装包约 6.5 MB。解压后按系统双击对应文件，首次安装还会下载模型。</p>
+            <p>首次安装-Mac.command<br />首次安装-Windows.cmd</p>
+          </li>
+          <li>
+            <b>按安装提示绑定电脑</b>
+            <p>在安装窗口先粘贴本站网址，核对后再创建并粘贴令牌。每台电脑单独创建，令牌不要发到聊天里。</p>
+            <div className="row wrap">
+              <Copy value={location.origin + '/fy/'} text="复制本站网址" />
+              <button className="secondary" onClick={() => setAction('token')}>
+                <Plus size={18} />
+                创建令牌
+              </button>
+            </div>
+          </li>
+          <li>
+            <b>在 Codex 打开项目</b>
+            <p>选中整个 FanyuStudio 文件夹，发送下面这句话。</p>
+            <div className="between wrap">
+              <span>{demoPrompt}</span>
+              <Copy value={demoPrompt} text="复制指令" />
+            </div>
+          </li>
+        </ol>
+        <details>
+          <summary>如何用手机发任务？</summary>
+          <p>
+            电脑上打开 ChatGPT 的「设置 → 连接」。手机登录同一账号，切换到相同工作区，扫码配对。
+            配对后从手机上的 Codex 或 Remote 发任务。制作期间请让电脑保持联网和唤醒。
+          </p>
+          <p>成片回传后，打开本站的 <a className="link" href="#works">成片库</a> 查看。</p>
+        </details>
+        <details>
+          <summary>只连接素材库（轻量接入包）</summary>
+          <ol>
+            <li>电脑下载并解压接入包，按 README 安装依赖。</li>
+            <li>在上方创建令牌，运行配置命令，粘贴本站网址，核对后私下输入令牌。</li>
+            <li>按终端提示添加 MCP 配置，重启客户端后让 Codex 搜索方育素材。</li>
+          </ol>
+          <a className="link inline" href={API + '/manage/connector'} download>
             <ArrowDownToLine size={17} />
             下载接入包
           </a>
-          <button className="secondary" onClick={() => setAction('token')}>
-            <Plus size={18} />
-            创建令牌
-          </button>
-        </div>
-        <details>
-          <summary>如何连接管理员的 Codex？</summary>
-          <ol>
-            <li>电脑下载并解压接入包，按 README 安装依赖。</li>
-            <li>在网页创建令牌，运行配置命令，粘贴本站网址，核对后私下输入令牌。</li>
-            <li>按终端提示添加 MCP 配置，重启客户端后让 Codex 搜索方育素材。</li>
-          </ol>
         </details>
+        {!!data?.tokens.length && <h3>管理令牌</h3>}
         {data?.tokens.map((t) => (
           <div className="between token" key={t.id}>
             <div className="min0">

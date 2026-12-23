@@ -2,7 +2,7 @@
 
 员工在手机上提交图片、视频、人声、音频、创意和抖音分享链接。管理员按人或关键词选材，在自己的 Codex 工作环境或剪辑工具中完成视频，再把成片连同来源和用途保存到网站。
 
-[从零部署服务](deploy/README.md) · [接口说明](API.md) · [Codex 接入](codex/README.md) · [数据库结构](server/schema.sql) · [识别与全文索引](server/index_media.sql)
+[从零部署服务](deploy/README.md) · [接口说明](API.md) · [工作室上手](codex/先读我.txt) · [轻量 MCP 接入](codex/README.md) · [数据库结构](server/schema.sql) · [识别与全文索引](server/index_media.sql)
 
 ## 使用流程
 
@@ -12,6 +12,14 @@
 4. **回传成片**　从「上传成片」或 Codex 回传视频，并为每份来源选择用途。同一条视频可以分别记录画面和原声。点击成片可查看参与员工及素材，点击素材可反查成片。员工只能看到自己的投稿和与自己关联的成片。
 5. **查看数据**　站内播放按同一账号、同一成片 30 分钟去重。站外播放量由管理员或 Codex 回填累计值，与站内数据分开展示。
 
+## 管理员视频工作室
+
+用电脑登录管理员账号，打开「我的 → Codex 接入 → 下载方育工作室」。解压后双击对应系统的首次安装脚本，按提示绑定。用 Codex 打开整个 FanyuStudio 目录，说「检查方育工作室，做一条演示片」。演示自带虚构导购、合成参考音和两张商品图，未绑定时也可运行。[管理员说明](codex/先读我.txt)包含[手机远程连接](https://learn.chatgpt.com/docs/remote-connections)和换机步骤。
+
+制作端按[项目技能](codex/.agents/skills/fanyu-studio/SKILL.md)选材并分镜。用 [Qwen3-TTS 0.6B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) 按参考音与逐字稿生成新配音。Apple 芯片 Mac 使用 MLX 四位量化版，Windows x64 使用 PyTorch。可选的 MuseTalk 1.5 开场仅合成单人嘴部，其余镜头按配音时长配商品实拍和字幕。根据 [MuseTalk 商用说明](https://github.com/TMElyralab/MuseTalk#commercial-use-faq)，权重商用须另向 HDTF 确认。确认前，数字人路线仅用于内部审片。商品混剪可跳过口型模型。
+
+完整安装包只包含[明确列出的文件](server/studio_package.py)，不含令牌、环境或权重。首次安装从上游下载[指定版本的模型](codex/studio_models.json)，按 SHA-256 校验，默认缓存于 `~/.cache/fanyu-studio/models`。真实制作必须核对出镜人与授权。成片回存前复核素材权限、脚本和文件，按实际用途关联来源。员工录音、下载缓存和作品不得加入仓库。
+
 ## 系统组成
 
 | 目录 | 内容 |
@@ -19,7 +27,7 @@
 | [web](web) | React、TypeScript、Vite 前端，含移动布局、录音、上传进度、素材列表与成片关系图 |
 | [server](server) | Flask API、账号与权限、分片上传、媒体校验、预览、数据库迁移及检索 |
 | [server/recognition.py](server/recognition.py) | Qwen3-VL 图像理解、视频抽帧、中文 Whisper 转写及时间标记 |
-| [codex](codex) | 可下载的 MCP 连接器、安装说明与 9 项工具的测试 |
+| [codex](codex) | 本地视频工作室、Codex 技能、配音、口型、剪辑及轻量 MCP 连接器 |
 | [deploy](deploy) | Linux 安装流程、Nginx 和 systemd 模板、模型下载与运行脚本 |
 | [tests](tests) | 在隔离数据库上验证账号、权限、媒体格式、素材追溯和播放计数 |
 
@@ -35,11 +43,15 @@
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
 python3.12 -m venv codex/.venv
-codex/.venv/bin/python -m pip install -r codex/requirements.txt
+codex/.venv/bin/python -m pip install -r codex/requirements-studio.txt
 (cd web && npm ci && npm run build)
 .venv/bin/python -m pytest -q tests
 codex/.venv/bin/python codex/check_stdio.py
 .venv/bin/python codex/check_api.py
+codex/.venv/bin/python codex/check_render.py
+.venv/bin/python codex/check_studio.py
 ```
 
 这些命令使用临时数据和本机测试服务，不需要真实员工、生产令牌或模型权重。前端生成到 `web/dist`。在新机器运行完整网站，请接着阅读[部署指南](deploy/README.md)。仓库中的域名、目录和端口均为可替换示例，实际配置、私有素材、密码、数据库和模型权重应保存在仓库之外。
+
+剪辑测试需要中文字体，Linux 可安装 Noto Sans CJK 或指定 `FY_FONT`。默认工作室集成测试以样片替代两次神经网络推理。完整安装后运行 `.venv/bin/python codex/check_studio.py --models`，即可用本机真实模型和临时站点验收两名模拟员工、五份来源、一次回传、重复保存和撤销授权。

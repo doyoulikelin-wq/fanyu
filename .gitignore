@@ -45,3 +45,10 @@ __pycache__/
 .DS_Store
 .vscode/
 .idea/
+
+# Local production studio
+.runtime/
+.studio.local
+模型/
+作品/
+稿件/

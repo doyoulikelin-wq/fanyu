@@ -11,6 +11,7 @@ from . import auth, items, uploads
 from .auth import bootstrap as bootstrap
 from .common import Problem, admin, web_only
 from .db import close_db, init_db
+from .studio_package import studio_zip
 
 BASE = Path(__file__).resolve().parents[1]
 
@@ -41,6 +42,17 @@ def create_app(data_dir=None, testing=False):
                 exc.code, "暂时无法处理请求"
             )
         }, exc.code
+
+    @app.get("/fy/api/manage/studio")
+    def studio():
+        admin()
+        web_only()
+        return send_file(
+            studio_zip(),
+            as_attachment=True,
+            download_name="FanyuStudio.zip",
+            mimetype="application/zip",
+        )
 
     @app.get("/fy/api/manage/connector")
     def connector():

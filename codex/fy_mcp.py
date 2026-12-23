@@ -91,6 +91,14 @@ def local_path(relative: str) -> Path:
     return path
 
 
+def store_token(api, token):
+    saved = token_file(api)
+    saved.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with NamedTemporaryFile("w", dir=saved.parent, delete=False) as f:
+        f.write(token)
+    os.replace(f.name, saved)
+
+
 def configure():
     if not sys.stdin.isatty():
         raise SystemExit("请在交互式终端中运行，避免令牌出现在日志里")
@@ -99,14 +107,10 @@ def configure():
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     print("绑定站点", api)
-    saved = token_file(api)
     token = getpass.getpass("粘贴方育访问令牌，输入不会显示 > ").strip()
     if not token or not token.isascii() or not token.isprintable():
         raise SystemExit("令牌格式错误，原配置未修改")
-    saved.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with NamedTemporaryFile("w", dir=saved.parent, delete=False) as f:
-        f.write(token)
-    os.replace(f.name, saved)
+    store_token(api, token)
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     print("令牌已保存在当前用户目录。将下面的配置复制到 Codex 的 config.toml 中。")
     print("[mcp_servers.fangyu]")
