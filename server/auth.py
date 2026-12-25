@@ -30,9 +30,13 @@ def username(obj):
     return name
 
 
-def password(obj, key="password"):
+def password(obj, key="password", *, existing=False):
     p = obj.get(key)
-    require(isinstance(p, str) and 8 <= len(p) <= 128 and p.strip(), "密码需为 8 到 128 位")
+    minimum = 6 if existing else 8
+    require(
+        isinstance(p, str) and minimum <= len(p) <= 128 and p.strip(),
+        f"密码需为 {minimum} 到 128 位",
+    )
     return p
 
 
@@ -145,7 +149,7 @@ def me():
 def login():
     obj = data()
     row = one("SELECT id,password_hash,active FROM users WHERE username=?", (username(obj),))
-    pwd = password(obj)
+    pwd = password(obj, existing=True)
     require(
         row and row["active"] and check_password_hash(row["password_hash"], pwd),
         "账号或密码有误，请重新输入",
@@ -241,7 +245,7 @@ def verify_password(raw):
 def change_password():
     web_only()
     obj = data()
-    previous = verify_password(password(obj, "current_password"))
+    previous = verify_password(password(obj, "current_password", existing=True))
     hashed = generate_password_hash(password(obj))
     with transaction():
         require(
@@ -255,7 +259,7 @@ def change_password():
 @bp.post("/auth/recovery-code")
 def recovery_code():
     web_only()
-    previous = verify_password(password(data()))
+    previous = verify_password(password(data(), existing=True))
     code = new_code()
     result = run(
         "UPDATE users SET recovery_hash=?, reset_hash=NULL,reset_until=NULL WHERE id=? AND password_hash=?",

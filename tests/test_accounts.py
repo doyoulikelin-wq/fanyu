@@ -1,6 +1,7 @@
 """Account lifecycle with Flask clients representing different devices."""
 
 from io import BytesIO
+from secrets import token_hex
 from time import time
 from types import SimpleNamespace
 from zipfile import ZipFile
@@ -75,6 +76,26 @@ def test_persistent_cookie_survives_restart_and_slides_then_expires(boss, tmp_pa
         assert "Max-Age=31536000" in renewed.headers["Set-Cookie"]
     monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: begin + 766 * DAY))
     assert reopened.get(ME, base_url="https://localhost").status_code == 401
+
+
+def test_short_existing_password_can_be_used_but_not_set(boss):
+    current = token_hex(3)
+    with boss.application.app_context():
+        auth.run(
+            "UPDATE users SET password_hash=? WHERE username='boss'",
+            (auth.generate_password_hash(current),),
+        )
+    client = boss.application.test_client()
+    credentials = {"username": "boss", "password": current}
+    assert ok(client.post(LOGIN, json=credentials))["user"]["role"] == "admin"
+    recovery = ok(client.post(ROOT + "/auth/recovery-code", json={"password": current}))
+    assert client.post(REGISTER, json=dict(EMPLOYEE, password=current)).status_code == 400
+    reset = dict(credentials, code=recovery["recovery_code"])
+    assert client.post(RECOVER, json=reset).status_code == 400
+    change = {"current_password": current, "password": current}
+    assert client.post(PASSWORD, json=change).status_code == 400
+    ok(client.post(PASSWORD, json=dict(change, password=NEW)))
+    assert client.post(LOGIN, json=credentials).status_code == 401
 
 
 def test_change_password_and_one_time_recovery(boss):

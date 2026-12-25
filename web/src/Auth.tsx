@@ -7,7 +7,7 @@ export function Password({
   name = 'password',
   label = '密码',
   auto = 'new-password',
-  placeholder = '至少 8 位字符',
+  placeholder = auto === 'current-password' ? '请输入当前密码' : '至少 8 位字符',
 }: {
   name?: string
   label?: string
@@ -23,7 +23,7 @@ export function Password({
           placeholder={placeholder}
           name={name}
           type={show ? 'text' : 'password'}
-          minLength={8}
+          minLength={auto === 'current-password' ? 6 : 8}
           maxLength={128}
           autoComplete={auto}
           required
