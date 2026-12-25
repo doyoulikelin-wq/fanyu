@@ -191,3 +191,92 @@ def test_token_scopes_and_revocation(team, photo):
     assert bot.get(item(image) + "/download").status_code == 401
     ok(boss.patch(f"{API}/users/{image['user_id']}", json={"active": False}))
     assert mei.get(item(image)).status_code in (401, 403)
+
+
+def test_archive_preserves_downloads_permissions_and_local_history(team, photo, movie, monkeypatch):
+    from contextlib import closing
+    from hashlib import sha256
+
+    from server.archive import archive_next
+    from server.db import connect
+
+    boss, mei, wang = team
+    root = boss.application.config["DATA"]
+    oss = root / "simulated-oss"
+    for folder in ("originals", "works"):
+        (oss / folder).mkdir(parents=True)
+    monkeypatch.delenv("FY_OSS_DIR", raising=False)
+    history = upload(mei, photo, consent="production")
+    monkeypatch.setenv("FY_OSS_DIR", str(oss))
+    image = upload(mei, photo, consent="production")
+    work = upload(
+        boss, movie, kind="work", title="展示", filename="展示.mp4", sources=[source(image, "画面")]
+    )
+    files = [(image, "originals", photo), (work, "works", movie)]
+    for record, _, content in files:
+        assert boss.get(item(record) + "/download").data == content
+
+    with closing(connect(root)) as db:
+        assert archive_next(db, root, oss)
+        assert archive_next(db, root, oss)
+        assert not archive_next(db, root, oss)
+        for record, folder, content in files:
+            key, digest, verified = db.execute(
+                "SELECT file_key,sha256,verified_at FROM items JOIN media_archive ON item_id=id "
+                "WHERE id=?",
+                (record["id"],),
+            ).fetchone()
+            assert verified and digest == sha256(content).hexdigest()
+            local = root / "media" / key
+            assert local.is_symlink() and local.samefile(oss / folder / key)
+            assert local.read_bytes() == content
+
+    secret = ok(boss.post(API + "/manage/tokens", json={"name": "工作室"}))
+    bot = boss.application.test_client(use_cookies=False)
+    bot.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + secret["token"]
+    for record, _, content in files:
+        path = item(record) + "/download"
+        denied(wang.get(path))
+        for client in (boss, bot):
+            partial = client.get(path, headers={"Range": "bytes=10-34"})
+            assert partial.status_code == 206 and "Location" not in partial.headers
+            assert partial.headers["Content-Range"] == f"bytes 10-34/{len(content)}"
+            assert partial.data == content[10:35]
+
+    oss.rename(root / "offline")
+    for record, _, _ in files:
+        unavailable = boss.get(item(record) + "/download")
+        assert unavailable.status_code == 503 and "Location" not in unavailable.headers
+    assert boss.get(item(history) + "/download").data == photo
+    (root / "offline").rename(oss)
+    assert bot.get(item(work) + "/download").data == movie
+    ok(mei.patch(item(image), json={"consent": "reference"}))
+    for client in (boss, bot):
+        for action in ("/file", "/download"):
+            assert client.get(item(work) + action).status_code == 403
+
+
+def test_archive_retries_without_discarding_local_original(team, photo, monkeypatch):
+    from contextlib import closing
+
+    from server import archive
+    from server.db import connect
+
+    boss, mei, _ = team
+    root = boss.application.config["DATA"]
+    oss = root / "test-store"
+    (oss / "originals").mkdir(parents=True)
+    monkeypatch.setenv("FY_OSS_DIR", str(oss))
+    image = upload(mei, photo, consent="production")
+    with closing(connect(root)) as db:
+        key = db.execute("SELECT file_key FROM items WHERE id=?", (image["id"],)).fetchone()[0]
+        src = root / "media" / key
+        with monkeypatch.context() as patch:
+            patch.setattr(archive, "_digest", lambda _: "mismatch")
+            assert archive.archive_next(db, root, oss)
+        assert not src.is_symlink() and src.read_bytes() == photo
+        assert boss.get(item(image) + "/download").data == photo
+        assert not archive.archive_next(db, root, oss)
+        db.execute("UPDATE media_archive SET retry_at=0")
+        assert archive.archive_next(db, root, oss)
+        assert src.is_symlink() and src.read_bytes() == photo

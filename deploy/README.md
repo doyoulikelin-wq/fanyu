@@ -36,7 +36,7 @@ sudo install -m 0640 -o root -g fanyu deploy/runtime.env.example /etc/fanyu/runt
 
 ## 3. 首次初始化
 
-后端读写 `FY_DATA`，首次运行顺序应用 [schema.sql](../server/schema.sql) 和 [index_media.sql](../server/index_media.sql)。先创建管理员，再开启对外访问，避免并行初始化。
+后端读写 `FY_DATA`，首次运行顺序应用 [schema.sql](../server/schema.sql)、[index_media.sql](../server/index_media.sql) 和 [archive.sql](../server/archive.sql)。先创建管理员，再开启对外访问，避免并行初始化。
 
 ```sh
 sudo python3.12 -m venv /srv/fanyu/venv
@@ -158,3 +158,41 @@ PY
 **恢复。** 先在隔离目录验收副本。停掉三个应用进程，保留原数据目录，将同一快照的数据库和 media 恢复到空目录，创建空 uploads 目录并让服务用户独占读写。不要沿用其他快照的 WAL 或 SHM 文件。检查表完整性、媒体原件、成片关联和登录。恢复旧库后核对是否有已撤销的登录或令牌需要失效处理。
 
 **升级。** 先记录当前提交并备份，再在新目录构建、测试。依赖变更时更新对应虚拟环境。先单独运行一次 `create_app()` 完成数据库迁移，再重启三个服务。静态资源先替换带哈希的文件，最后替换入口 HTML。回退涉及数据库迁移的版本时，使用与旧版本相容的数据库副本，核对后续新增记录。
+
+## 9. 可选的 OSS 内网归档
+
+适用于已经配置私有 OSSFS 2.0 挂载的 Linux 主机。对照[阿里云内网接入文档](https://help.aliyun.com/zh/simple-application-server/use-cases/implement-service-interconnection-over-the-internal-endpoint-of-an-oss-resource)核对地域、内网 Endpoint 和实际挂载。仅使用同地域的内网端点。应用不接触 OSS 密钥。内网读取可免 OSS 外网流出流量费，存储、请求和服务器公网流量仍按相应套餐计费。
+
+默认不设置 `FY_OSS_DIR`，文件保留在本机。启用后，每份新增素材和成片都先按原流程上传到网站，入库时写入归档任务。独立进程把原件写到 `originals/`，成片写到 `works/`。关闭文件后重新读取，比较长度和 SHA-256。验证通过才用本地符号链接原子替换原文件。历史文件、SQLite、分片、缩略图和转码预览保留在本机。归档延迟或失败时先用本地文件。归档后若挂载不可用，读取原件返回 503。服务器不会返回公网 OSS 下载链接。
+
+### 只开放项目子目录
+
+示例假设原挂载是 `/mnt/object-store`，仅管理员可访问。保留其权限和凭据配置，给应用单独映射 `fanyu` 子目录。使用发行版签名软件包安装 bindfs，核对 `findmnt`、`bindfs` 和 `fusermount` 的位置并调整 [storage 单元](systemd/fanyu-storage.service)。先确保上游私有挂载能随主机启动，配置方式见 [OSSFS 开机挂载](https://help.aliyun.com/zh/oss/developer-reference/configure-auto-mount-on-for-ossfs-2-0)。以下目录均为新装示例，映射目录须为空，勿覆盖其他业务目录。
+
+```sh
+set -eu
+sudo findmnt -rn -M /mnt/object-store -t fuse.ossfs2 -o FSTYPE
+sudo mkdir -p /mnt/object-store/fanyu/originals /mnt/object-store/fanyu/works
+sudo install -d -m 0710 -o root -g fanyu /srv/fanyu/storage
+sudo install -d -m 000 -o root -g root /srv/fanyu/storage/objects
+sudo install -m 0644 deploy/systemd/fanyu-storage.service deploy/systemd/fanyu-archive.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now fanyu-storage.service
+sudo -u fanyu test -w /srv/fanyu/storage/objects/originals
+sudo -u fanyu test -w /srv/fanyu/storage/objects/works
+```
+
+在 `/etc/fanyu/runtime.env` 中加入一行 `FY_OSS_DIR=/srv/fanyu/storage/objects`，使用绝对路径并与 [archive 单元](systemd/fanyu-archive.service)的可写目录一致。先按第 8 节备份，完成应用升级和迁移，再启动单个归档进程。
+
+```sh
+sudo systemctl enable --now fanyu-archive.service
+sudo systemctl restart fanyu-api.service
+sudo systemctl is-active fanyu-storage.service fanyu-archive.service
+```
+
+### 验收与恢复
+
+- 用授权测试件验证上传、下载、预览、视频拖动和撤权。浏览器和 Codex 应只收到站内文件响应或授权错误。验证站内下载的哈希值与原件、挂载文件一致。
+- 在业务库执行 `SELECT item_id,attempts,retry_at,verified_at,sha256 FROM media_archive ORDER BY item_id DESC LIMIT 20;`，核验每项。失败任务自动延迟重试，最长间隔 15 分钟。持续失败时检查挂载、权限和磁盘空间，核对同名异常对象，原件在校验通过前保留。
+- 断挂时先恢复原 OSSFS 内网挂载，再重启 storage 和 archive 单元，检查各服务的挂载视图。禁止将空的本地占位目录用作归档目的地。
+- 第 8 节的 `cp -a` 会保留符号链接。独立备份还要包含 OSS 对象。恢复时先核对对象和绝对路径。如需完全迁回本机，先暂停归档、保留对象，逐件复制和校验后再把本地链接换回原件。单纯关闭归档不会改变已有链接的目标。

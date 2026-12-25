@@ -184,6 +184,8 @@ def finish(jid):
                 record_consent(iid, meta["consent"])
             run("UPDATE uploads SET item_id=?,updated=? WHERE id=?", (iid, int(time.time()), jid))
             audit("upload", iid)
+            if os.environ.get("FY_OSS_DIR"):
+                run("INSERT INTO media_archive(item_id) VALUES(?)", (iid,))
             os.link(path, dest)
         path.unlink(missing_ok=True)
         return detail(iid)
@@ -210,11 +212,17 @@ def media(iid, action):
     elif playable.is_file():
         src = playable
         mime = "audio/mp4" if entry["kind"] in ("voice", "audio") else "video/mp4"
-    require(src.is_file(), "文件尚未就绪", 404)
-    return send_file(
-        src,
-        mimetype=mime,
-        conditional=True,
-        as_attachment=original,
-        download_name=entry["filename"] if original else None,
-    )
+    try:
+        return send_file(
+            src,
+            mimetype=mime,
+            conditional=True,
+            as_attachment=original,
+            download_name=entry["filename"] if original else None,
+        )
+    except OSError as exc:
+        if src.is_symlink():
+            raise Problem("存储服务暂时不可用，请稍后重试", 503) from exc
+        if isinstance(exc, FileNotFoundError):
+            raise Problem("文件尚未就绪", 404) from exc
+        raise

@@ -28,6 +28,8 @@ def init_db(root):
             db.executescript(Path(__file__).with_name("schema.sql").read_text())
         if db.execute("PRAGMA user_version").fetchone()[0] == 1:
             db.executescript(Path(__file__).with_name("index_media.sql").read_text())
+        if db.execute("PRAGMA user_version").fetchone()[0] == 2:
+            db.executescript(Path(__file__).with_name("archive.sql").read_text())
     finally:
         db.close()
 

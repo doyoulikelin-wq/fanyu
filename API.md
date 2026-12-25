@@ -67,7 +67,9 @@
 1. `POST /uploads` 提交上传信息。普通素材提供 `kind`、`filename`、`size`、`consent`，标题可选。成片提供上一节的字段，可选 `body`、`tags`、`url`、`external_views`。单文件最大 2 GiB。返回上传会话的字符串 `id`、`offset` 和 `chunk_size`。
 2. `PATCH /uploads/{id}` 使用 `Content-Type: application/octet-stream`，在 `Upload-Offset` 中指定已接收字节数，发送不超过 `chunk_size` 的二进制分片。以响应的 `offset` 为准继续上传。
 3. 中断或无法确认进度时，`GET /uploads/{id}` 查询已保存的 `offset`。完成后还会返回数字 `item_id`。客户端应在 7 天内恢复上传。
-4. `POST /uploads/{id}/finish` 传 `{}`。服务端校验文件、检查来源、分配编号并入库。重复完成同一会话会返回同一项目。预览和识别异步处理。
+4. `POST /uploads/{id}/finish` 传 `{}`。服务端校验文件、检查来源、分配编号并入库。重复完成同一会话会返回同一项目。预览、识别和可选的 OSS 归档均异步处理。成功响应表示站内已保存并分配编号，归档进度由服务器另行记录。
+
+原件下载、封面和播放继续使用站内接口，支持 HTTP Range 分段读取（206）。启用 OSS 后由服务器走内网读取已归档原件，对客户端直接发送内容。存储暂不可用时返回 503，不提供 OSS 公网链接，也不重定向到外部下载地址。发布链接字段仅用于记录对外发布的页面。
 
 ## 4. 投稿、编辑和统计
 
