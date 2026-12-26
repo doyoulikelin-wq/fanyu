@@ -199,14 +199,17 @@ def test_studio_download_requires_admin_browser_and_packages_portable_project(bo
     response = boss.get(url)
     assert response.status_code == 200
     assert response.mimetype == "application/zip"
-    assert "attachment; filename=FanyuStudio.zip" in response.headers["Content-Disposition"]
+    assert "attachment; filename=FangyuStudio.zip" in response.headers["Content-Disposition"]
     assert token.encode() not in response.data
     with ZipFile(BytesIO(response.data)) as archive:
-        assert archive.namelist() == ["FanyuStudio/" + name for name in FILES]
-        assert archive.read("FanyuStudio/.agents/skills/fanyu-studio/SKILL.md")
-        assert archive.read("FanyuStudio/演示/参考音.wav").startswith(b"RIFF")
+        assert archive.namelist() == ["FangyuStudio/" + name for name in FILES]
+        skill = ".agents/skills/fangyu-studio/SKILL.md"
+        assert "name: fangyu-studio" in archive.read("FangyuStudio/" + skill).decode()
+        assert skill in archive.read("FangyuStudio/AGENTS.md").decode()
+        assert "FangyuStudio.zip" in archive.read("FangyuStudio/先读我.txt").decode()
+        assert archive.read("FangyuStudio/演示/参考音.wav").startswith(b"RIFF")
         for action in ("首次安装", "更换绑定"):
-            launcher = archive.getinfo(f"FanyuStudio/{action}-Mac.command")
+            launcher = archive.getinfo(f"FangyuStudio/{action}-Mac.command")
             assert (launcher.external_attr >> 16) & 0o111 == 0o111
-            cmd = archive.read(f"FanyuStudio/{action}-Windows.cmd")
+            cmd = archive.read(f"FangyuStudio/{action}-Windows.cmd")
             assert b"\r\n" in cmd and b"\n" not in cmd.replace(b"\r\n", b"")

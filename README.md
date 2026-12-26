@@ -1,8 +1,10 @@
-# fanyu · 方育素材中心
+# fangyu · 方育素材中心
 
 员工在手机上提交图片、视频、人声、音频、创意和抖音分享链接。管理员按人或关键词选材，在自己的 Codex 工作环境或剪辑工具中完成视频，再把成片连同来源和用途保存到网站。
 
 [从零部署服务](deploy/README.md) · [接口说明](API.md) · [工作室上手](codex/先读我.txt) · [轻量 MCP 接入](codex/README.md) · [数据库结构](server/schema.sql) · [识别与全文索引](server/index_media.sql)
+
+默认保存到本机。可按站点启用[私有 OSS 直传和历史素材迁移](deploy/OSS.md)，图片、视频、录音、音频与成片直接传入 OSS，预览和下载继续通过网站授权。
 
 ## 使用流程
 
@@ -14,11 +16,11 @@
 
 ## 管理员视频工作室
 
-用电脑登录管理员账号，打开「我的 → Codex 接入 → 下载方育工作室」。解压后双击对应系统的首次安装脚本，按提示绑定。用 Codex 打开整个 FanyuStudio 目录，说「检查方育工作室，做一条演示片」。演示自带虚构导购、合成参考音和两张商品图，未绑定时也可运行。[管理员说明](codex/先读我.txt)包含[手机远程连接](https://learn.chatgpt.com/docs/remote-connections)和换机步骤。
+用电脑登录管理员账号，打开「我的 → Codex 接入 → 下载方育工作室」。解压后双击对应系统的首次安装脚本，按提示绑定。用 Codex 打开整个 FangyuStudio 目录，说「检查方育工作室，做一条演示片」。演示自带虚构导购、合成参考音和两张商品图，未绑定时也可运行。[管理员说明](codex/先读我.txt)包含[手机远程连接](https://learn.chatgpt.com/docs/remote-connections)和换机步骤。
 
-制作端按[项目技能](codex/.agents/skills/fanyu-studio/SKILL.md)选材并分镜。用 [Qwen3-TTS 0.6B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) 按参考音与逐字稿生成新配音。Apple 芯片 Mac 使用 MLX 四位量化版，Windows x64 使用 PyTorch。可选的 MuseTalk 1.5 开场仅合成单人嘴部，其余镜头按配音时长配商品实拍和字幕。根据 [MuseTalk 商用说明](https://github.com/TMElyralab/MuseTalk#commercial-use-faq)，权重商用须另向 HDTF 确认。确认前，数字人路线仅用于内部审片。商品混剪可跳过口型模型。
+制作端按[项目技能](codex/.agents/skills/fangyu-studio/SKILL.md)选材并分镜。用 [Qwen3-TTS 0.6B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) 按参考音与逐字稿生成新配音。Apple 芯片 Mac 使用 MLX 四位量化版，Windows x64 使用 PyTorch。可选的 MuseTalk 1.5 开场仅合成单人嘴部，其余镜头按配音时长配商品实拍和字幕。根据 [MuseTalk 商用说明](https://github.com/TMElyralab/MuseTalk#commercial-use-faq)，权重商用须另向 HDTF 确认。确认前，数字人路线仅用于内部审片。商品混剪可跳过口型模型。
 
-完整安装包只包含[明确列出的文件](server/studio_package.py)，不含令牌、环境或权重。首次安装从上游下载[指定版本的模型](codex/studio_models.json)，按 SHA-256 校验，默认缓存于 `~/.cache/fanyu-studio/models`。真实制作必须核对出镜人与授权。成片回存前复核素材权限、脚本和文件，按实际用途关联来源。员工录音、下载缓存和作品不得加入仓库。
+完整安装包只包含[明确列出的文件](server/studio_package.py)，不含令牌、环境或权重。首次安装从上游下载[指定版本的模型](codex/studio_models.json)，按 SHA-256 校验，默认缓存于 `~/.cache/fangyu-studio/models`。真实制作必须核对出镜人与授权。成片回存前复核素材权限、脚本和文件，按实际用途关联来源。员工录音、下载缓存和作品不得加入仓库。
 
 ## 系统组成
 

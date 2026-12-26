@@ -320,7 +320,7 @@ function AdminSettings({ showInvite }: { showInvite: boolean }) {
           </li>
           <li>
             <b>在 Codex 打开项目</b>
-            <p>选中整个 FanyuStudio 文件夹，发送下面这句话。</p>
+            <p>选中整个 FangyuStudio 文件夹，发送下面这句话。</p>
             <div className="between wrap">
               <span>{demoPrompt}</span>
               <Copy value={demoPrompt} text="复制指令" />

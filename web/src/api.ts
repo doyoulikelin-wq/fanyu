@@ -146,7 +146,15 @@ export function params(values: Record<string, string | number | undefined>) {
   return '?' + q
 }
 
-type UploadSession = { id: string; offset: number; chunk_size: number; item_id?: number }
+type UploadSession = {
+  id: string
+  offset: number
+  chunk_size: number
+  item_id?: number
+  storage?: 'local' | 'oss'
+}
+type SignedPart = { url: string; headers: Record<string, string> }
+
 function sendPart(path: string, part: Blob, start: number, update: (value: number) => void) {
   return new Promise<number>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
@@ -156,13 +164,40 @@ function sendPart(path: string, part: Blob, start: number, update: (value: numbe
     xhr.responseType = 'json'
     xhr.upload.onprogress = (e) => update(start + e.loaded)
     xhr.timeout = 150000
-    xhr.onload = () =>
-      xhr.status === 200
-        ? resolve(xhr.response.offset)
-        : reject(new HttpError(xhr.status, xhr.response?.error || '上传未完成，请重试'))
+    xhr.onload = () => {
+      if (xhr.status === 401) window.dispatchEvent(new Event('fy-expired'))
+      if (xhr.status === 200) resolve(xhr.response.offset)
+      else reject(new HttpError(xhr.status, xhr.response?.error || '上传未完成，请重试'))
+    }
     xhr.onerror = xhr.ontimeout = () => reject(new Error('上传中断，重试可继续'))
     xhr.send(part)
   })
+}
+async function sendOssPart(path: string, part: Blob, start: number, update: (value: number) => void) {
+  const range = { offset: start, size: part.size }
+  const grant = await api<SignedPart>(path + '/part', 'POST', range)
+  // Keep signed URLs, storage responses and browser exceptions out of user-facing errors.
+  await new Promise<void>((resolve, reject) => {
+    const url = new URL(grant.url)
+    if (url.protocol !== 'https:' || url.origin === window.location.origin || url.username || url.password) {
+      reject()
+      return
+    }
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', grant.url)
+    xhr.withCredentials = false
+    for (const [name, value] of Object.entries(grant.headers)) xhr.setRequestHeader(name, value)
+    xhr.upload.onprogress = (e) => update(start + e.loaded)
+    xhr.timeout = 150000
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject())
+    xhr.onerror = xhr.ontimeout = xhr.onabort = () => reject()
+    xhr.send(part)
+  }).catch(() => {
+    throw new Error('分片直传未完成，重试可继续')
+  })
+  const { offset } = await api<{ offset: number }>(path + '/confirm', 'POST', range)
+  if (offset !== start + part.size) throw new Error('上传进度尚未确认，请重试')
+  return offset
 }
 async function fingerprint(file: File, userId: number, meta: UploadMeta) {
   const head = new TextEncoder().encode(
@@ -189,17 +224,21 @@ export async function upload(file: File, userId: number, meta: UploadMeta, progr
     localStorage.setItem(key, job.id)
   }
   const path = '/uploads/' + job.id
+  const storage = job.storage ?? 'local'
+  if (storage !== 'local' && storage !== 'oss') throw new Error('不支持此上传方式，请刷新页面')
+  const transfer = storage === 'oss' ? sendOssPart : sendPart
   const update = (n: number) => progress(Math.min(99, Math.floor((100 * n) / file.size)))
   let tries = 0
   while (job.offset < file.size) {
     const start = job.offset
     try {
-      job.offset = await sendPart(path, file.slice(start, start + job.chunk_size), start, update)
+      job.offset = await transfer(path, file.slice(start, start + job.chunk_size), start, update)
       tries = 0
     } catch (e) {
       if (tries++ >= 2 || (e instanceof HttpError && e.status !== 409)) throw e
       await new Promise((r) => setTimeout(r, 900 * tries))
       job = await api<UploadSession>(path)
+      if ((job.storage ?? 'local') !== storage) throw new Error('上传方式已变更，请重新选择文件')
     }
     update(job.offset)
   }

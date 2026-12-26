@@ -11,7 +11,9 @@ from . import auth, items, uploads
 from .auth import bootstrap as bootstrap
 from .common import Problem, admin, web_only
 from .db import close_db, init_db
-from .studio_package import studio_zip
+from .oss_storage import StorageError
+from .storage import direct_uploads, storage
+from .studio_package import STUDIO_NAME, studio_zip
 
 BASE = Path(__file__).resolve().parents[1]
 
@@ -23,6 +25,8 @@ def create_app(data_dir=None, testing=False):
         MAX_CONTENT_LENGTH=5 * 1024 * 1024,
         TESTING=testing,
     )
+    if direct_uploads():
+        storage()
     init_db(app.config["DATA"])
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
     app.teardown_appcontext(close_db)
@@ -34,6 +38,11 @@ def create_app(data_dir=None, testing=False):
     @app.errorhandler(Problem)
     def invalid(exc):
         return {"error": exc.message}, exc.status
+
+    @app.errorhandler(StorageError)
+    def storage_failure(exc):
+        app.logger.warning("OSS request failed (%s)", type(exc).__name__)
+        return {"error": "素材存储服务暂不可用，请稍后重试"}, 503
 
     @app.errorhandler(HTTPException)
     def http_error(exc):
@@ -50,7 +59,7 @@ def create_app(data_dir=None, testing=False):
         return send_file(
             studio_zip(),
             as_attachment=True,
-            download_name="FanyuStudio.zip",
+            download_name=f"{STUDIO_NAME}.zip",
             mimetype="application/zip",
         )
 

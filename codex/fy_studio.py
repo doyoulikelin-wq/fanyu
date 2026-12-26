@@ -24,7 +24,7 @@ BASE = Path(__file__).resolve().parent
 MODELS = (
     BASE / "模型"
     if (BASE / "模型").is_dir()
-    else Path.home() / ".cache/fanyu-studio/models"
+    else Path.home() / ".cache/fangyu-studio/models"
 )
 ENGINE = (
     "mlx" if sys.platform == "darwin" and platform.machine() == "arm64" else "torch"
