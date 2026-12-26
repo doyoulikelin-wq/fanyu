@@ -27,23 +27,42 @@ set "uvbin="
 for %%U in (uv.exe) do set "uvbin=%%~$PATH:U"
 if not defined uvbin if exist "%USERPROFILE%\.local\bin\uv.exe" set "uvbin=%USERPROFILE%\.local\bin\uv.exe"
 if defined uvbin goto prepare
-set "arch=x86_64"
-set "digest=5049375aa2a5162f132b2c1cb992e25d42d47d934cab8c174dbe6f60973dcc12"
+rem The official PyPI wheel is a ZIP containing uv.exe. No Python is needed to unpack it.
+set "wheel=packages/38/82/94f08992eeb193dc3d5baac437d1867cd37f040f34c7b1a4b1bde2bc4b4b/uv-0.8.22-py3-none-win_amd64.whl"
+set "digest=cda349c9ea53644d8d9ceae30db71616b733eb5330375ab4259765aef494b74e"
 if /I "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
-  set "arch=aarch64"
-  set "digest=dbb3a5bd06d20c9ab8bb9a79c7c4fb5832ca1c7ba5f231a020bc92e5a3c6dcf4"
+  set "wheel=packages/f9/00/2c7a93bbe93b74dc0496a8e875bac11027cb30c29636c106c6e49038b95f/uv-0.8.22-py3-none-win_arm64.whl"
+  set "digest=2a436b941b6e79fe1e1065b705a5689d72210f4367cbe885e19910cbcde2e4a1"
 )
-powershell.exe -NoProfile -Command ^
+for %%S in (https://files.pythonhosted.org https://pypi.tuna.tsinghua.edu.cn https://mirrors.aliyun.com/pypi) do (
+  call :download_uv %%S
+  if not errorlevel 1 goto prepare
+)
+echo uv 的下载源均未成功，请检查网络和可用空间。
+goto failed
+
+:download_uv
+echo 正在从 %1 下载 uv 并校验……
+curl.exe -q -fsSL --proto "=https" --proto-redir "=https" --connect-timeout 10 --max-time 180 --max-filesize 30000000 -o ".runtime\uv.zip" "%1/%wheel%"
+if errorlevel 1 exit /b 1
+powershell.exe -NoProfile -NonInteractive -Command ^
   "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';" ^
-  "$uri='https://github.com/astral-sh/uv/releases/download/0.8.22/uv-'+$env:arch+'-pc-windows-msvc.zip';" ^
-  "Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile '.runtime\uv.zip';" ^
   "if ((Get-FileHash -LiteralPath '.runtime\uv.zip' -Algorithm SHA256).Hash -ne $env:digest) { throw 'uv SHA256 mismatch' };" ^
   "Expand-Archive -LiteralPath '.runtime\uv.zip' -DestinationPath '.runtime\uv' -Force"
-if errorlevel 1 goto failed
-set "uvbin=%CD%\.runtime\uv\uv.exe"
+if errorlevel 1 exit /b 1
+set "uvbin=%CD%\.runtime\uv\uv-0.8.22.data\scripts\uv.exe"
+if not exist "%uvbin%" exit /b 1
+exit /b 0
+
 :prepare
+if not defined UV_HTTP_TIMEOUT set "UV_HTTP_TIMEOUT=20"
+if not defined UV_HTTP_RETRIES set "UV_HTTP_RETRIES=0"
 "%uvbin%" python install --no-bin --no-registry 3.12
+if not errorlevel 1 goto installed
+echo Python 下载失败，切换到国内 npmmirror 镜像……
+"%uvbin%" python install --no-bin --no-registry --mirror https://registry.npmmirror.com/-/binary/python-build-standalone 3.12
 if errorlevel 1 goto failed
+:installed
 call :find_managed 3.12
 if not defined pyexe goto failed
 :ready
@@ -57,11 +76,14 @@ exit /b 0
 call :find_managed %1
 if defined pyexe exit /b 0
 for %%P in (python.exe) do set "candidate=%%~$PATH:P"
-if defined candidate if /I "%candidate:WindowsApps=%"=="%candidate%" (
+if not defined candidate goto find_launcher
+if /I "%candidate:WindowsApps=%"=="%candidate%" (
   "%candidate%" -I -c "import venv, ensurepip, sys; sys.exit(not sys.version.startswith('%1.'))" >nul 2>&1
   if not errorlevel 1 set "pyexe=%candidate%"
 )
 if defined pyexe exit /b 0
+:find_launcher
+for %%L in (py.exe) do if "%%~$PATH:L"=="" exit /b 0
 py -0p 2>nul | findstr /L /C:"%1" >nul
 if errorlevel 1 exit /b 0
 py -%1 -I -c "import venv, ensurepip, sys; print(sys.executable)" >nul 2>&1

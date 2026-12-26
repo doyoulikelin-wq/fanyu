@@ -64,12 +64,21 @@
 
 ## 3. 分片上传
 
-1. `POST /uploads` 提交上传信息。普通素材提供 `kind`、`filename`、`size`、`consent`，标题可选。成片提供上一节的字段，可选 `body`、`tags`、`url`、`external_views`。单文件最大 2 GiB。返回上传会话的字符串 `id`、`offset` 和 `chunk_size`。
-2. `PATCH /uploads/{id}` 使用 `Content-Type: application/octet-stream`，在 `Upload-Offset` 中指定已接收字节数，发送不超过 `chunk_size` 的二进制分片。以响应的 `offset` 为准继续上传。
+1. `POST /uploads` 提交上传信息。普通素材提供 `kind`、`filename`、`size`、`consent`，标题可选。成片提供上一节的字段，可选 `body`、`tags`、`url`、`external_views`。单文件最大 2 GiB。返回上传会话的字符串 `id`、`offset`、`chunk_size` 和 `storage`。
+2. 按服务端指定的存储方式上传。旧服务未返回 `storage` 时按 `local` 处理，其他未知值应停止上传。
+   - `local` 使用 `PATCH /uploads/{id}`，设置 `Content-Type: application/octet-stream`，在 `Upload-Offset` 中指定已接收字节数，发送不超过 `chunk_size` 的二进制分片。以响应的 `offset` 为准继续上传。
+   - `oss` 使用下方直传流程。禁止回退到 PATCH。
 3. 中断或无法确认进度时，`GET /uploads/{id}` 查询已保存的 `offset`。完成后还会返回数字 `item_id`。客户端应在 7 天内恢复上传。
 4. `POST /uploads/{id}/finish` 传 `{}`。服务端校验文件、检查来源、分配编号并入库。重复完成同一会话会返回同一项目。预览、识别和可选的 OSS 归档均异步处理。成功响应表示站内已保存并分配编号，归档进度由服务器另行记录。
 
-原件下载、封面和播放继续使用站内接口，支持 HTTP Range 分段读取（206）。启用 OSS 后由服务器走内网读取已归档原件，对客户端直接发送内容。存储暂不可用时返回 503，不提供 OSS 公网链接，也不重定向到外部下载地址。发布链接字段仅用于记录对外发布的页面。
+原件下载、封面和播放继续使用站内接口，支持 HTTP Range 分段读取（206）。使用内网挂载归档时，服务器从挂载目录读取已归档原件。直传模式下，服务器从 OSS 读取已入库的文件。存储暂不可用时返回 503。两种模式均不提供 OSS 下载链接，也不重定向到外部下载地址。发布链接字段仅用于记录对外发布的页面。
+
+### OSS 直传
+
+1. 按字节计算本片的 `size = min(chunk_size, 文件总长度 - offset)`。向站点 `POST /uploads/{id}/part` 传 `{"offset":0,"size":4194304}`，用实际数值替换示例。只允许上传者请求当前分片。
+2. 对返回的 `url` 直接执行 HTTPS PUT，按 `headers` 设置 `Content-Type: application/octet-stream`，请求体为该片原始字节。浏览器自动设置长度。签名只对本片及指定长度有效，10 分钟后过期。禁止带上网站 Cookie、令牌或其他鉴权头。不要记录、转发或持久化签名链接。
+3. PUT 成功后，向站点 `POST /uploads/{id}/confirm` 提交与第一步相同的 JSON。站点在 OSS 核对实际分片并返回 `offset`。中断、超时或进度冲突时，先 GET 会话同步进度，再为缺失分片申请新链接。会话过期或从本地切换到直传时，未完成的本地会话返回 404，请重新创建。
+4. 全部确认后调用上述 `finish`。服务端合并分片并校验媒体。失败时不要把合并成功当作素材入库成功。原件、播放和封面仍使用站内鉴权地址，可通过 Range 拖动播放。
 
 ## 4. 投稿、编辑和统计
 
@@ -96,6 +105,6 @@
 | `POST /manage/tokens` | name。返回 id 和仅本次显示的 token |
 | `DELETE /manage/tokens/{id}` | 撤销令牌 |
 | `GET /manage/connector` | 下载不含凭据的 Codex 接入包 |
-| `GET /manage/studio` | 管理员网页会话下载 FanyuStudio.zip，包含本地制作技能、安装脚本及虚构演示素材。员工及 API 令牌无法下载 |
+| `GET /manage/studio` | 管理员网页会话下载 FangyuStudio.zip，包含本地制作技能、安装脚本及虚构演示素材。员工及 API 令牌无法下载 |
 | `POST /users/{id}/reset` | 为员工生成 30 分钟有效的临时恢复码 |
 | `PATCH /users/{id}` | active 布尔值，停用时注销该员工的全部会话 |

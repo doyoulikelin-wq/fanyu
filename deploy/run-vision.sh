@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 : "${FY_MODEL_DIR:?Set FY_MODEL_DIR to an absolute path}"
-docker run -d --name fanyu-vision --restart unless-stopped --user 65534:65534 \
+docker run -d --name fangyu-vision --restart unless-stopped --user 65534:65534 \
   --read-only --cap-drop ALL --security-opt no-new-privileges --memory 3300m --cpus 2 --network host \
   -v "$FY_MODEL_DIR/qwen:/models:ro" --log-opt max-size=5m --log-opt max-file=2 \
   ghcr.io/ggml-org/llama.cpp@sha256:f023d5250214d4f28efa3edba6d095d8fe60cd8717d18f195135bf51827c4170 \

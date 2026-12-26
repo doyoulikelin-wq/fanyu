@@ -4,10 +4,13 @@ from __future__ import annotations
 import getpass
 import hashlib
 import json
+import logging
 import os
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import get_ident
 from typing import Annotated, Literal, Any
 from urllib.parse import urlsplit
 
@@ -191,27 +194,77 @@ def download_item(item_id: ID, destination: str = "") -> dict[str, Any]:
     return {"id": item_id, "file": str(dest), "size": item["size"], "consent": item["consent"]}
 
 
+def _put_oss(oss: httpx.Client, grant: dict, chunk: bytes, site_host: str) -> None:
+    # httpx logs the full request URL at INFO. Suppress only this thread's signed PUT.
+    thread = get_ident()
+
+    def other_thread(record):
+        return record.thread != thread
+
+    log = logging.getLogger("httpx")
+    log.addFilter(other_thread)
+    try:
+        url = httpx.URL(grant["url"])
+        headers = httpx.Headers(grant["headers"])
+        if (url.scheme != "https" or not url.host or url.host == site_host or url.userinfo
+                or any(name in headers for name in ("authorization", "proxy-authorization", "cookie", "host"))):
+            raise ValueError
+        # A standalone request also omits cookies set by any previous part.
+        req = httpx.Request("PUT", url, headers=headers, content=chunk)
+        response = oss.send(req, follow_redirects=False)
+        if response.is_success:
+            return
+        retry = response.status_code == 403 or response.is_server_error
+    except httpx.TransportError:
+        retry = True
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, KeyError):
+        retry = False
+    finally:
+        log.removeFilter(other_thread)
+    if retry:
+        raise httpx.TransportError("分片直传中断，请重试")
+    raise ValueError("分片直传失败，请重试")
+
+
+def _upload_part(c: httpx.Client, oss: httpx.Client | None, path: str, pos: int, chunk: bytes) -> int:
+    if oss is None:
+        headers = {"Upload-Offset": str(pos), "Content-Type": "application/octet-stream"}
+        return request(c, "PATCH", path, headers=headers, content=chunk)["offset"]
+    part = {"offset": pos, "size": len(chunk)}
+    grant = request(c, "POST", path + "/part", json=part)
+    _put_oss(oss, grant, chunk, c.base_url.host)
+    return request(c, "POST", path + "/confirm", json=part)["offset"]
+
+
 def upload(file: str, **fields):
     src = local_path(file)
     if not src.is_file():
         raise ValueError("请选择 FY_DIR 内的媒体文件")
     size = src.stat().st_size
-    with src.open("rb") as data, client() as c:
+    with src.open("rb") as data, client() as c, ExitStack() as stack:
         job = request(c, "POST", "uploads", json={"filename": src.name, "size": size, **fields})
         path = f"uploads/{job['id']}"
+        storage = job.get("storage", "local")
+        if storage not in ("local", "oss"):
+            raise ValueError("不支持此上传方式，请更新连接器")
+        oss = None
+        if storage == "oss":
+            oss = stack.enter_context(httpx.Client(timeout=httpx.Timeout(150, connect=15), follow_redirects=False))
         while job["offset"] < size:
             pos = job["offset"]
             data.seek(pos)
             chunk = data.read(job["chunk_size"])
             if not chunk:
                 raise ValueError("本地文件大小已变化，请重新选择")
-            headers = {"Upload-Offset": str(pos), "Content-Type": "application/octet-stream"}
             try:
-                received = request(c, "PATCH", path, headers=headers, content=chunk)["offset"]
+                received = _upload_part(c, oss, path, pos, chunk)
             except httpx.TransportError:
-                received = request(c, "GET", path)["offset"]
+                state = request(c, "GET", path)
+                if state.get("storage", "local") != storage:
+                    raise ValueError("上传方式已变更，请重新上传") from None
+                received = state["offset"]
                 if received == pos:
-                    received = request(c, "PATCH", path, headers=headers, content=chunk)["offset"]
+                    received = _upload_part(c, oss, path, pos, chunk)
             if received != pos + len(chunk):
                 raise ValueError("服务器上传进度异常，已停止")
             job["offset"] = received

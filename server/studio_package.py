@@ -5,6 +5,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
 BASE = Path(__file__).resolve().parents[1] / "codex"
+STUDIO_NAME = "FangyuStudio"
 FILES = (
     "先读我.txt",
     "首次安装-Mac.command",
@@ -12,7 +13,7 @@ FILES = (
     "更换绑定-Mac.command",
     "更换绑定-Windows.cmd",
     "AGENTS.md",
-    ".agents/skills/fanyu-studio/SKILL.md",
+    ".agents/skills/fangyu-studio/SKILL.md",
     "install_studio.py",
     "studio_models.py",
     "studio_models.json",
@@ -43,7 +44,9 @@ def studio_zip() -> BytesIO:
             data = (BASE / name).read_bytes()
             if name.endswith(".cmd"):
                 data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-            info = ZipInfo("FanyuStudio/" + name, (2026, 1, 1, 0, 0, 0))
+            elif name.endswith(".command"):
+                data = data.replace(b"\r\n", b"\n")
+            info = ZipInfo(f"{STUDIO_NAME}/{name}", (2026, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = (0o100755 if name.endswith(".command") else 0o100644) << 16
             archive.writestr(info, data)

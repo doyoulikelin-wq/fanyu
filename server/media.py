@@ -1,9 +1,10 @@
-"""Validate local upload contents and create browser-friendly derivatives."""
+"""Validate upload contents and create browser-friendly derivatives."""
 
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import BinaryIO
 
 import av
 import imageio_ffmpeg
@@ -31,9 +32,9 @@ FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm," + ",".join(AUDIO)
 IMAGE_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis"}
 
 
-def inspect_media(src: Path, kind: str) -> dict:
+def inspect_media(src: Path | BinaryIO, kind: str) -> dict:
     """Use content, not the browser's filename or Content-Type, for type and metadata."""
-    if not src.is_file() or src.is_symlink():
+    if isinstance(src, Path) and (not src.is_file() or src.is_symlink()):
         raise ValueError("找不到上传文件，请重新上传")
     if kind == "image":
         try:
@@ -63,7 +64,7 @@ def inspect_media(src: Path, kind: str) -> dict:
     # Only container formats, no playlist demuxers, device protocols or remote references.
     options = {"format_whitelist": FORMATS, "protocol_whitelist": "file"}
     try:
-        with src.open("rb") as file:
+        with (src.open("rb") if isinstance(src, Path) else nullcontext(src)) as file:
             header = file.read(128)
             # The MOV demuxer also opens HEIC/AVIF as one-frame video streams.
             if header[4:8] == b"ftyp" and header[8:12] in IMAGE_BRANDS:

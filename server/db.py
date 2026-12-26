@@ -28,8 +28,14 @@ def init_db(root):
             db.executescript(Path(__file__).with_name("schema.sql").read_text())
         if db.execute("PRAGMA user_version").fetchone()[0] == 1:
             db.executescript(Path(__file__).with_name("index_media.sql").read_text())
-        if db.execute("PRAGMA user_version").fetchone()[0] == 2:
-            db.executescript(Path(__file__).with_name("archive.sql").read_text())
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version in (2, 3):
+            # Early direct-upload builds also used v3, without the mounted archive queue.
+            if version == 2 or not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_archive'"
+            ).fetchone():
+                db.executescript(Path(__file__).with_name("archive.sql").read_text())
+            db.executescript(Path(__file__).with_name("oss_schema.sql").read_text())
     finally:
         db.close()
 
