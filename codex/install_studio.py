@@ -12,33 +12,57 @@ import studio_models
 
 BASE = Path(__file__).resolve().parent
 WINDOWS = sys.platform == "win32"
+PYPI_SOURCES = (
+    ("pip 当前配置", None),
+    ("清华大学镜像", "https://pypi.tuna.tsinghua.edu.cn/simple"),
+    ("中国科学技术大学镜像", "https://mirrors.ustc.edu.cn/pypi/simple"),
+    ("PyPI 官方源", "https://pypi.org/simple"),
+)
+CUDA_SOURCES = (
+    ("PyTorch 官方源", "https://download.pytorch.org/whl/cu128"),
+    ("南京大学镜像", "https://mirrors.nju.edu.cn/pytorch/whl/cu128/"),
+    ("上海交通大学镜像", "https://mirror.sjtu.edu.cn/pytorch-wheels/cu128/"),
+)
 
 
 def run(*args):
     subprocess.run(args, cwd=BASE, check=True)
 
 
-def environment(folder, requirements, cuda=False):
+def install_packages(pip, sources, *packages):
+    for attempt, (name, index) in enumerate(sources):
+        action = "安装未成功，切换到" if attempt else "安装依赖，使用"
+        print(f"{action}{name}……", flush=True)
+        options = ("--index-url", index) if index else ()
+        try:
+            run(*pip, "install", "--timeout", "20", "--retries", "1", *options, *packages)
+        except subprocess.CalledProcessError:
+            if attempt + 1 == len(sources):
+                raise
+        else:
+            # Reuse a working mirror for the next environment in this run only.
+            if attempt:
+                sources.insert(0, sources.pop(attempt))
+            return
+
+
+def environment(folder, requirements, cuda=False, *, pypi=None, pytorch=None):
     home = BASE / folder
     py = home / ("Scripts/python.exe" if WINDOWS else "bin/python")
     if not py.is_file():
         run(sys.executable, "-I", "-m", "venv", home)
     pip = (py, "-I", "-m", "pip", "--require-virtualenv", "--disable-pip-version-check")
-    install = (*pip, "install", "--timeout", "90", "--retries", "5")
     if cuda:
         packages = ["torch==2.9.1+cu128"]
         if folder == ".venv-voice":
             packages.append("torchaudio==2.9.1+cu128")
         try:
-            run(
-                *install,
-                "--index-url",
-                "https://download.pytorch.org/whl/cu128",
-                *packages,
-            )
+            # CUDA mirrors may only carry PyTorch wheels. The requirements
+            # include torch/torchaudio and resolve their dependencies on PyPI.
+            install_packages(pip, pytorch or list(CUDA_SOURCES), "--no-deps", *packages)
         except subprocess.CalledProcessError:
             print("显卡加速组件下载失败，将尝试通用版本。")
-    run(*install, "-r", requirements)
+    install_packages(pip, pypi or list(PYPI_SOURCES), "-r", requirements)
     run(*pip, "check")
     if cuda:
         run(
@@ -72,7 +96,7 @@ def main():
     print("请把解压后的文件夹放在固定位置。安装后移动文件夹可能需要重建运行环境。")
     root = BASE / "模型"
     if not root.is_dir():
-        root = Path.home() / ".cache" / "fanyu-studio" / "models"
+        root = Path.home() / ".cache" / "fangyu-studio" / "models"
     print(f"模型目录：{root}")
     for mode, title in (
         ("all", "1  数字人口型、配音和混剪"),
@@ -109,12 +133,13 @@ def main():
         print("未检测到可用的 NVIDIA 驱动，将优先使用通用组件。CPU 生成速度较慢。")
 
     print("正在准备素材检索和剪辑组件……", flush=True)
-    core = environment(".venv", "requirements-studio.txt")
+    sources = {"pypi": list(PYPI_SOURCES), "pytorch": list(CUDA_SOURCES)}
+    core = environment(".venv", "requirements-studio.txt", **sources)
     print("正在准备千问配音……", flush=True)
-    environment(".venv-voice", f"requirements-voice-{engine}.txt", cuda)
+    environment(".venv-voice", f"requirements-voice-{engine}.txt", cuda, **sources)
     if not voice_only:
         print("正在准备数字人口型……", flush=True)
-        environment(".venv-avatar", "requirements-avatar.txt", cuda)
+        environment(".venv-avatar", "requirements-avatar.txt", cuda, **sources)
     studio_models.prepare(root, f"{mode}-{engine}")
     if not args.no_bind:
         run(core, "studio.py", "bind")

@@ -1,0 +1,23 @@
+[Unit]
+Description=FY local recognition
+After=fangyu-api.service docker.service
+
+[Service]
+Type=simple
+User=fangyu
+Group=fangyu
+WorkingDirectory=/srv/fangyu/app
+EnvironmentFile=/etc/fangyu/runtime.env
+ExecStart=/srv/fangyu/ai/bin/python -m server.recognize_worker
+Restart=always
+RestartSec=5
+Nice=10
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/fangyu/private
+
+[Install]
+WantedBy=multi-user.target

@@ -1,14 +1,14 @@
 [Unit]
 Description=FY media preview processing
-After=fanyu-api.service
+After=fangyu-api.service
 
 [Service]
 Type=simple
-User=fanyu
-Group=fanyu
-WorkingDirectory=/srv/fanyu/app
-EnvironmentFile=/etc/fanyu/runtime.env
-ExecStart=/srv/fanyu/venv/bin/python -m server.preview
+User=fangyu
+Group=fangyu
+WorkingDirectory=/srv/fangyu/app
+EnvironmentFile=/etc/fangyu/runtime.env
+ExecStart=/srv/fangyu/venv/bin/python -m server.preview
 Restart=always
 RestartSec=3
 Nice=5
@@ -17,7 +17,7 @@ PrivateTmp=true
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/srv/fanyu/private
+ReadWritePaths=/srv/fangyu/private
 
 [Install]
 WantedBy=multi-user.target

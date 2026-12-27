@@ -1,6 +1,7 @@
 #!/bin/zsh -f
 set -eu
-cd "${0:A:h}"
+launcher=${0:A}
+cd "${launcher:h}"
 umask 077
 export PYTHONUTF8=1
 unset PYTHONHOME PYTHONPATH
@@ -8,11 +9,20 @@ trap 'rc=$?; if (( rc )); then echo "安装未完成。请保留上方报错，�
 echo "方育视频工作室 · 正在检查电脑环境"
 [[ -f install_studio.py ]] || { echo "请先完整解压安装包，再双击安装。"; exit 1; }
 
+if [[ "$(uname -m)" != arm64 ]]; then
+  if [[ "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null)" == 1 ]]; then
+    # A Terminal running under Rosetta can otherwise select Intel Python and wheels.
+    exec /usr/bin/arch -arm64 /bin/zsh -f "$launcher"
+  fi
+  echo "此版本需要 Apple 芯片的 Mac，系统版本为 macOS 14 或更高。"
+  exit 1
+fi
+
 for v in 3.12 3.13; do
   for py in python$v /opt/homebrew/bin/python$v /usr/local/bin/python$v \
             /Library/Frameworks/Python.framework/Versions/$v/bin/python$v \
             .runtime/python/cpython-$v.*/bin/python$v(N); do
-    if "$py" -I -c "import venv, ensurepip, sys; sys.exit(not sys.version.startswith('$v.'))" 2>/dev/null; then
+    if "$py" -I -c "import venv, ensurepip, platform, sys; sys.exit(platform.machine() != 'arm64' or not sys.version.startswith('$v.'))" 2>/dev/null; then
       "$py" install_studio.py
       exit 0
     fi
@@ -27,19 +37,27 @@ for candidate in "$HOME/.local/bin/uv" /opt/homebrew/bin/uv /usr/local/bin/uv; d
   if [[ -z "$uvbin" && -x "$candidate" ]]; then uvbin=$candidate; fi
 done
 if [[ -z "$uvbin" ]]; then
-  case "$(uname -m)" in
-    arm64) arch=aarch64; digest=3f61099e261e449527141dbf125629fab33ad696468c8c90cebbac40185a306c ;;
-    x86_64) arch=x86_64; digest=76638fdcfa91357858771551a1c88de1f7c3b270b33ab1866f8a0618d9e442d8 ;;
-    *) echo "不支持此处理器。"; exit 1 ;;
-  esac
-  name=uv-$arch-apple-darwin
-  archive=.runtime/uv.tar.gz
-  /usr/bin/curl -fL --retry 3 --connect-timeout 20 --proto '=https' --proto-redir '=https' \
-    "https://github.com/astral-sh/uv/releases/download/0.8.22/$name.tar.gz" -o "$archive"
-  echo "$digest  $archive" | /usr/bin/shasum -a 256 -c -
-  /usr/bin/tar -xzf "$archive" -C .runtime "$name/uv"
-  uvbin="$PWD/.runtime/$name/uv"
+  wheel=packages/d7/ca/bf37d86af6e16e45fa2b1a03300784ff3297aa9252a23dfbeaf6e391e72e/uv-0.8.22-py3-none-macosx_11_0_arm64.whl
+  digest=6706b782ad75662df794e186d16b9ffa4946d57c88f21d0eadfd43425794d1b0
+  archive=.runtime/uv.zip
+  for host in https://files.pythonhosted.org https://pypi.tuna.tsinghua.edu.cn https://mirrors.aliyun.com/pypi; do
+    echo "正在从 $host 下载 uv 并校验……"
+    if /usr/bin/curl -q -fsSL --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 180 --max-filesize 30000000 -o "$archive" "$host/$wheel" &&
+        echo "$digest  $archive" | /usr/bin/shasum -a 256 -c -; then
+      /usr/bin/unzip -qo "$archive" 'uv-0.8.22.data/scripts/uv' -d .runtime
+      uvbin="$PWD/.runtime/uv-0.8.22.data/scripts/uv"
+      chmod 700 "$uvbin"
+      break
+    fi
+  done
+  [[ -n "$uvbin" ]] || { echo "uv 的下载源均未成功，请检查网络和可用空间。"; exit 1; }
 fi
-"$uvbin" python install --no-bin 3.12
-py=$("$uvbin" python find --managed-python 3.12)
+export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-20}" UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-0}"
+target=cpython-3.12-macos-aarch64-none
+if ! "$uvbin" python install --no-bin "$target"; then
+  echo "Python 下载失败，切换到国内 npmmirror 镜像……"
+  "$uvbin" python install --no-bin --mirror https://registry.npmmirror.com/-/binary/python-build-standalone "$target"
+fi
+py=$("$uvbin" python find --managed-python "$target")
 "$py" install_studio.py

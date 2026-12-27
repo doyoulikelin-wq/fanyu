@@ -4,3 +4,5 @@ pillow==13.0.0
 pillow-heif==1.9.0
 av==19.1.0
 imageio-ffmpeg==0.8.2
+alibabacloud-oss-v2==1.4.2
+alibabacloud-credentials==1.0.13

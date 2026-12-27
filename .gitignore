@@ -13,6 +13,8 @@
 *.log
 *.bak
 *credentials*
+创建用户结果_*.csv
+密钥备忘.txt
 secrets/
 backups/
 *.zip
@@ -47,6 +49,7 @@ __pycache__/
 .idea/
 
 # Local production studio
+/FangyuStudio/
 .runtime/
 .studio.local
 模型/
