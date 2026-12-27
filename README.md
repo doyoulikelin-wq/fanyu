@@ -1,5 +1,7 @@
 # fanyu · 方育素材中心
 
+[开发记录](CHANGELOG.md) · [双站登录和业务同步](deploy/SYNC.md)
+
 员工在手机上提交图片、视频、人声、音频、创意和抖音分享链接。管理员按人或关键词选材，在自己的 Codex 工作环境或剪辑工具中完成视频，再把成片连同来源和用途保存到网站。
 
 [从零部署服务](deploy/README.md) · [接口说明](API.md) · [工作室上手](codex/先读我.txt) · [轻量 MCP 接入](codex/README.md) · [数据库结构](server/schema.sql) · [识别与全文索引](server/index_media.sql)

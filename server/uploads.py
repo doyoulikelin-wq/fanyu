@@ -201,6 +201,16 @@ def media(iid, action):
     if entry["kind"] == "work" and action == "download" and g.user["role"] != "admin":
         require(entry["user_id"] == uid, "仅负责人可下载成片", 403)
     key = one("SELECT file_key FROM items WHERE id=?", (iid,))[0]
+    if entry.get("preview_only"):
+        require(action != "download", "原件仅保存在国内站", 403)
+        _, poster, playable = paths(current_app.config["DATA"], key)
+        if action == "poster" or entry["kind"] == "image":
+            preview, mime = poster, "image/jpeg"
+        else:
+            preview = playable
+            mime = "video/mp4" if entry["kind"] in ("video", "work") else "audio/mp4"
+        require(not preview.is_symlink() and preview.is_file(), "预览尚未就绪", 404)
+        return send_file(preview, mimetype=mime, conditional=True)
     src, poster, playable = paths(current_app.config["DATA"], key)
     original = action == "download"
     mime = entry["mime"]

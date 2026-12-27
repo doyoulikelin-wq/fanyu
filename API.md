@@ -33,6 +33,14 @@
 | `source_count`、`work_count` | 来源关联条数、涉及的不同成片数 |
 | `views`、`external_views`、`external_at` | 站内播放、外部累计值和上次回填时间。未回填用 null |
 
+### 双站身份与业务数据
+
+- `GET /auth/config` 返回站点类型、来源站地址和可用的登录或继续地址。单站不依赖外部身份服务。统一登录的固定入口是管理站 `/fy/api/sso/start`，注册、改密、账号找回由来源站处理。原管理站管理员可继续本地登录。
+- `GET /items?kind=media&q=M000039` 可以按来源编号检索。创意、抖音推荐和成片同样支持来源编号。镜像返回 `preview_only=true` 和 `source_code`，调用详情接口仍用管理站分配的 `id`。员工只能查看自己的投稿和相关成片，小捷管理员跨站时只读查看国内投稿。
+- `POST /items/{id}/visibility` 由来源站网页提交 `{"withdrawn":true}` 下架，传 false 恢复。下架不物理删除文件。镜像由发送端更新，管理站不能下载镜像原件、编辑、识别或将镜像作为本地成片来源。
+- `GET /manage/sync` 返回 `people`、`items`、`pending`、`failed`、`last_seen`、`errors`。未收到报告时队列统计和时间为空。管理站管理员网页可向 `POST /manage/sync/retry` 提交空对象请求下次重试。
+- 同步服务使用独立路径和令牌。部署、权限、历史边界及运维命令见[双站说明](deploy/SYNC.md)。
+
 ## 2. 授权和成片关系
 
 | 类别 | kind | 可关联的用途 usage |

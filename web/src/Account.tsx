@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import {
   ArrowDownToLine,
   ChevronRight,
+  ExternalLink,
   FileKey2,
   KeyRound,
   LogOut,
@@ -14,6 +15,7 @@ import {
 import { api, API, errorText, when, type Person } from './api'
 import { Avatar, Copy, ErrorLine, Reveal, Sheet, Spinner, useApp, useLoad } from './ui'
 import { Password } from './Auth'
+import { synced } from './site'
 
 type Action = 'password' | 'recovery-code' | 'invite' | 'token' | 'exit'
 type Settings = {
@@ -22,7 +24,11 @@ type Settings = {
 }
 
 export function ManageMember({ member, close }: { member: Person; close: () => void }) {
-  const { refresh, notify } = useApp()
+  const { refresh, notify, site } = useApp()
+  const mirror = synced(member)
+  const change = mirror
+    ? member.active ? '暂停本地访问' : '恢复本地访问'
+    : member.active ? '停用账号' : '重新启用账号'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [code, setCode] = useState('')
@@ -33,11 +39,12 @@ export function ManageMember({ member, close }: { member: Person; close: () => v
     try {
       const path = '/users/' + member.id
       if (confirm === 'reset') {
+        if (mirror) return
         const r = await api<{ code: string }>(path + '/reset', 'POST', {})
         setCode(r.code)
       } else {
         await api(path, 'PATCH', { active: !member.active })
-        notify(member.active ? '员工账号已停用' : '已重新启用账号')
+        notify('已' + change)
         refresh()
         close()
       }
@@ -75,13 +82,17 @@ export function ManageMember({ member, close }: { member: Person; close: () => v
             <div className="sample">
               {confirm === 'reset'
                 ? '请先核实员工身份。生成新码会使该账号上一次的临时码失效。'
-                : member.active
-                  ? '停用后该成员将退出登录，相关文件与作品暂停访问，原始资料将保留。'
-                  : '重新启用后，该成员可再次登录，相关素材可按原授权使用。'}
+                : mirror
+                  ? member.active
+                    ? '仅暂停该成员在方育的登录和资料访问。小捷账号仍可正常使用。'
+                    : '恢复前将检查小捷账号状态。账号在小捷停用时，方育无法恢复访问。'
+                  : member.active
+                    ? '停用后该成员将退出登录，相关文件与作品暂停访问，原始资料将保留。'
+                    : '重新启用后，该成员可再次登录，相关素材可按原授权使用。'}
             </div>
             <ErrorLine error={error} />
             <button className="primary" onClick={run} disabled={busy}>
-              {confirm === 'reset' ? '确认生成临时码' : member.active ? '确认停用' : '确认启用'}
+              {confirm === 'reset' ? '确认生成临时码' : '确认' + change}
             </button>
             <button className="link" onClick={() => setConfirm(undefined)}>
               返回
@@ -89,7 +100,17 @@ export function ManageMember({ member, close }: { member: Person; close: () => v
           </>
         ) : (
           <>
-            {member.active && (
+            {mirror && (
+              <>
+                <p className="muted">此成员来自小捷。请在小捷修改资料、重置密码或调整账号状态。</p>
+                {site.source_url && (
+                  <a className="primary" href={site.source_url + '#team'} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink size={18} /> 到小捷管理
+                  </a>
+                )}
+              </>
+            )}
+            {!mirror && member.active && (
               <button className="secondary" onClick={() => setConfirm('reset')}>
                 <KeyRound size={18} />
                 生成临时恢复码
@@ -99,7 +120,7 @@ export function ManageMember({ member, close }: { member: Person; close: () => v
               className={'secondary' + (member.active ? ' danger' : '')}
               onClick={() => setConfirm('change')}
             >
-              {member.active ? '停用账号' : '重新启用账号'}
+              {change}
             </button>
           </>
         )}
@@ -119,7 +140,7 @@ function AccountAction({
   update: () => void
   invite?: string
 }) {
-  const { logout } = useApp()
+  const { logout, user } = useApp()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [secret, setSecret] = useState('')
@@ -225,7 +246,7 @@ function AccountAction({
                 </label>
               </>
             ) : action === 'exit' ? (
-              <p>确定要退出本设备吗？下次打开时需要重新登录。</p>
+              <p>{synced(user) ? '确定退出方育吗？如使用公用设备，请同时退出小捷。' : '确定要退出本设备吗？下次打开时需要重新登录。'}</p>
             ) : action === 'password' ? (
               <>
                 <Password name="current_password" label="当前密码" auto="current-password" />
@@ -259,15 +280,84 @@ function AccountAction({
 }
 const demoPrompt = '检查方育工作室，做一条演示片'
 
+type SyncStatus = {
+  last_seen: string | null
+  pending: number | null
+  failed: number | null
+  people: number
+  items: number
+  errors: string[]
+}
+
+function SyncPanel() {
+  const { data, error, busy, retry } = useLoad<SyncStatus>('/manage/sync')
+  const [submitting, setSubmitting] = useState(false)
+  const [requested, setRequested] = useState<string | null>()
+  const [submitError, setSubmitError] = useState('')
+  const waiting = requested !== undefined && requested === data?.last_seen
+  async function retryFailed() {
+    if (!data?.failed || submitting || waiting || busy) return
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      const result = await api<{ ok: boolean }>('/manage/sync/retry', 'POST', {})
+      if (!result.ok) throw new Error('未能提交重试请求，请稍后再试。')
+      setRequested(data.last_seen)
+    } catch (e) {
+      setSubmitError(errorText(e))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+  return (
+    <section className="panel stack">
+      <div className="between">
+        <h2>小捷同步</h2>
+        <button type="button" className="link inline" onClick={retry} disabled={busy || submitting}>
+          <RefreshCw size={16} /> 刷新
+        </button>
+      </div>
+      {error ? <ErrorLine error={error} /> : data ? (
+        <>
+          <div className="row wrap" aria-live="polite">
+            <span>已同步成员 {data.people}</span>
+            <span>已同步内容 {data.items}</span>
+            <span>待同步 {data.pending ?? '—'}</span>
+            <span className={data.failed ? 'danger' : undefined}>其中失败 {data.failed ?? '—'}</span>
+          </div>
+          <p className="muted">
+            {data.last_seen
+              ? <>小捷上次上报 <time dateTime={data.last_seen}>{new Date(data.last_seen).toLocaleString('zh-CN')}</time></>
+              : '等待小捷首次上报'}
+          </p>
+          {data.errors.slice(0, 3).map((text, i) => <p key={i} className="warning">{text}</p>)}
+          {!!data.failed && (
+            <>
+              <button type="button" className="secondary" disabled={busy || submitting || waiting} onClick={retryFailed}>
+                {submitting ? '正在提交…' : waiting ? '已提交重试请求' : '重试失败任务'}
+              </button>
+              {waiting && (
+                <p role="status" className="muted">小捷将在下次上报状态时重试失败任务。请稍后刷新查看结果。</p>
+              )}
+              <ErrorLine error={submitError} />
+            </>
+          )}
+        </>
+      ) : <Spinner />}
+    </section>
+  )
+}
+
 function AdminSettings({ showInvite }: { showInvite: boolean }) {
   const { data, error, retry } = useLoad<Settings>('/manage')
   const [action, setAction] = useState<Action>()
   const [revoking, setRevoking] = useState<number>()
   const [err, setErr] = useState('')
-  const { notify } = useApp()
+  const { notify, site } = useApp()
+  const management = site.site === 'management'
   useEffect(() => {
-    if (showInvite) setAction('invite')
-  }, [showInvite])
+    if (showInvite && !management) setAction('invite')
+  }, [showInvite, management])
   async function revoke(id: number) {
     try {
       await api('/manage/tokens/' + id, 'DELETE')
@@ -280,12 +370,23 @@ function AdminSettings({ showInvite }: { showInvite: boolean }) {
   }
   return (
     <>
+      {management && <SyncPanel />}
       <section className="panel">
-        <button className="preference" onClick={() => setAction('invite')}>
-          <UserRoundPlus size={21} />
-          <span>邀请员工</span>
-          <ChevronRight size={18} />
-        </button>
+        {management ? (
+          site.source_url ? (
+            <a className="preference" href={site.source_url + '#account/invite'} target="_blank" rel="noopener noreferrer">
+              <UserRoundPlus size={21} />
+              <span>到小捷邀请员工</span>
+              <ExternalLink size={18} />
+            </a>
+          ) : <p className="muted">请在小捷邀请员工。</p>
+        ) : (
+          <button className="preference" onClick={() => setAction('invite')}>
+            <UserRoundPlus size={21} />
+            <span>邀请员工</span>
+            <ChevronRight size={18} />
+          </button>
+        )}
         <ErrorLine error={error} retry={retry} />
       </section>
       <section className="panel stack connector">
@@ -389,7 +490,8 @@ function AdminSettings({ showInvite }: { showInvite: boolean }) {
   )
 }
 export function Account({ showInvite }: { showInvite: boolean }) {
-  const { user } = useApp()
+  const { user, site } = useApp()
+  const mirror = synced(user)
   const [action, setAction] = useState<Action>()
   const admin = user.role === 'admin'
   const [version, increment] = useState(0)
@@ -402,7 +504,7 @@ export function Account({ showInvite }: { showInvite: boolean }) {
         <Avatar person={user} />
         <div className="min0">
           <h2>
-            {user.name} <span className="tag">{admin ? '管理员' : '员工'}</span>
+            {user.name} <span className="tag">{mirror ? user.source_admin ? '小捷管理员 · 只读' : '小捷同步' : admin ? '管理员' : '员工'}</span>
           </h2>
           <p>
             {user.username}
@@ -410,35 +512,55 @@ export function Account({ showInvite }: { showInvite: boolean }) {
           </p>
         </div>
       </section>
-      {admin && <AdminSettings key={version} showInvite={showInvite} />}
-      <section className="panel">
-        <button className="preference" onClick={() => setAction('password')}>
-          <KeyRound size={20} />
-          <span>修改密码</span>
-          <ChevronRight size={18} />
-        </button>
-        <button className="preference" onClick={() => setAction('recovery-code')}>
-          <FileKey2 size={20} />
-          <span>更换恢复码</span>
-          <ChevronRight size={18} />
-        </button>
-        <div className="preference">
-          <Smartphone size={20} />
-          <span>保持登录</span>
-          <small>已开启</small>
-        </div>
-        <p className="hint">在本设备持续使用会自动续期。公用设备使用完毕请主动退出。</p>
-      </section>
+      {admin && !mirror && <AdminSettings key={version} showInvite={showInvite} />}
+      {mirror ? (
+        <section className="panel stack">
+          <p>你通过小捷账号登录。账号资料、密码和恢复码在小捷管理。</p>
+          {site.source_url && (
+            <a className="secondary" href={site.source_url + '#account'} target="_blank" rel="noopener noreferrer">
+              <ExternalLink size={18} /> 到小捷修改
+            </a>
+          )}
+        </section>
+      ) : (
+        <section className="panel">
+          <button className="preference" onClick={() => setAction('password')}>
+            <KeyRound size={20} />
+            <span>修改密码</span>
+            <ChevronRight size={18} />
+          </button>
+          <button className="preference" onClick={() => setAction('recovery-code')}>
+            <FileKey2 size={20} />
+            <span>更换恢复码</span>
+            <ChevronRight size={18} />
+          </button>
+          <div className="preference">
+            <Smartphone size={20} />
+            <span>保持登录</span>
+            <small>已开启</small>
+          </div>
+          <p className="hint">在本设备持续使用会自动续期。公用设备使用完毕请主动退出。</p>
+        </section>
+      )}
       <section className="panel">
         <details>
           <summary>素材使用与隐私</summary>
-          <p>
-            方育在本服务器保存上传内容、生成预览、识别画面与语音以便内部搜索。团队负责人可查看、下载和通过已授权的
-            Codex 访问。请按素材实际权属选择使用范围，合成需本人确认。
-          </p>
-          <p>
-            可在每份素材详情变更授权。资料保留供团队按授权使用，申请删除或处理已经导出的副本请联系团队负责人。
-          </p>
+          {mirror ? (
+            <p>方育展示小捷同步的投稿与预览。原件、素材编辑和授权变更请在小捷处理。</p>
+          ) : (
+            <>
+              <p>
+                方育在本服务器保存上传内容、生成预览、识别画面与语音以便内部搜索。团队负责人可查看、下载和通过已授权的
+                Codex 访问。请按素材实际权属选择使用范围，合成需本人确认。
+              </p>
+              {site.site === 'source' && (
+                <p>小捷会向方育管理站同步账号资料、投稿内容和媒体预览。媒体原件保存在小捷。</p>
+              )}
+              <p>
+                可在每份素材详情变更授权。资料保留供团队按授权使用，申请删除或处理已经导出的副本请联系团队负责人。
+              </p>
+            </>
+          )}
         </details>
       </section>
       <button className="secondary logout" onClick={() => setAction('exit')}>

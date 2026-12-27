@@ -10,6 +10,7 @@ export type Person = {
   name: string
   department: string
   role: 'admin' | 'employee'
+  source_admin?: boolean
   active: boolean
   created_at: string
   counts?: { media: number; idea: number; douyin: number; work: number }
@@ -19,6 +20,8 @@ export type Item = {
   id: number
   user_id: number
   code: string
+  preview_only?: boolean
+  source_code?: string
   kind: Kind
   owner_name: string
   department: string
@@ -38,6 +41,7 @@ export type Item = {
   ai_status: 'pending' | 'ready' | 'failed' | 'none'
   preview_status: 'ready' | 'pending' | 'failed'
   restricted: boolean
+  withdrawn?: boolean
   views: number
   external_views: number | null
   external_at: string | null
@@ -132,7 +136,8 @@ export async function api<T = Record<string, unknown>>(
   })
   const content = res.headers.get('content-type')?.includes('application/json') ? await res.json() : null
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('fy-expired'))
+    if (res.status === 401 && path !== '/me' && !path.startsWith('/auth/'))
+      window.dispatchEvent(new Event('fy-expired'))
     throw new HttpError(
       res.status,
       content?.error || (res.status === 429 ? '尝试次数较多，请稍后再试' : '服务暂时不可用，请重试'),

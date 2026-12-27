@@ -26,6 +26,7 @@ import {
 } from './api'
 import { Copy, ErrorLine, Scope, Sheet, Spinner, Thumb, useApp, useLoad } from './ui'
 import { WorkFields, workValues } from './Upload'
+import { sourceItem, synced } from './site'
 
 function Relation({ root, links }: { root: Detail; links: Linked[] }) {
   const { open } = useApp()
@@ -44,7 +45,7 @@ function Relation({ root, links }: { root: Detail; links: Linked[] }) {
           <div className="node">
             <b>{root.title}</b>
             <span>
-              {root.code} · {work ? '成片' : root.owner_name}
+              {root.source_code || root.code} · {work ? '成片' : root.owner_name}
             </span>
           </div>
           <div className="branches">
@@ -58,7 +59,7 @@ function Relation({ root, links }: { root: Detail; links: Linked[] }) {
                       <span className="tag">{it.usage}</span>
                     </div>
                     <p>
-                      {it.code} · {work ? it.title : '站内播放 ' + intl(it.views) + ' 次'}
+                      {it.source_code || it.code} · {work ? it.title : '站内播放 ' + intl(it.views) + ' 次'}
                     </p>
                   </div>
                   <ChevronRight size={17} />
@@ -210,8 +211,51 @@ function ChangeConsent({ item, close, save }: { item: Detail; save: () => void; 
   )
 }
 
+function Visibility({ item, save }: { item: Detail; save: () => void }) {
+  const [confirm, setConfirm] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const action = item.withdrawn ? '恢复' : '下架'
+  async function change() {
+    setError('')
+    setBusy(true)
+    try {
+      await api('/items/' + item.id + '/visibility', 'POST', { withdrawn: !item.withdrawn })
+      save()
+      setConfirm(false)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return confirm ? (
+    <section className="block stack">
+      <b>确认{action}「{item.title}」？</b>
+      <p className="muted">
+        {item.withdrawn
+          ? '恢复后仍会检查账号状态和原有授权。已同步的内容也会更新到方育。'
+          : '下架将暂停访问，保留原有记录。已同步到方育的内容也会下架。'}
+      </p>
+      <ErrorLine error={error} />
+      <div className="row">
+        <button type="button" className="secondary" disabled={busy} onClick={change}>
+          确认{action}
+        </button>
+        <button type="button" className="link" disabled={busy} onClick={() => { setConfirm(false); setError('') }}>
+          取消
+        </button>
+      </div>
+    </section>
+  ) : (
+    <button type="button" className={item.withdrawn ? 'link' : 'link danger'} onClick={() => setConfirm(true)}>
+      {action}
+    </button>
+  )
+}
+
 function Content({ item, save }: { item: Detail; save: () => void }) {
-  const { user, notify, refresh } = useApp()
+  const { user, site, notify, refresh } = useApp()
   const [editing, setEdit] = useState(false)
   const [rights, setRights] = useState(false)
   const [mediaError, setMediaError] = useState('')
@@ -220,15 +264,18 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
   const admin = user.role === 'admin'
   const work = item.kind === 'work',
     note = isNote(item.kind)
-  const canEdit = admin || item.user_id === user.id
-  const live = !item.restricted
+  const previewOnly = item.preview_only
+  const canEdit = !previewOnly && !synced(user) && (admin || item.user_id === user.id)
+  const canChangeConsent = canEdit && item.user_id === user.id
+  const live = !item.restricted && !item.withdrawn
+  const canDownload = !previewOnly && live && !note && (!work || admin)
   const finish = () => {
     setEdit(false)
     setRights(false)
     save()
   }
   async function play() {
-    if (!work || played.current) return
+    if (!work || previewOnly || played.current) return
     played.current = true
     try {
       const next = await api<{ views: number }>('/items/' + item.id + '/play', 'POST', {})
@@ -246,7 +293,7 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
         {work && (
           <div className="counters">
             <div>
-              <span>站内播放</span>
+              <span>{previewOnly ? '小捷播放' : '站内播放'}</span>
               <b>{intl(views)}</b>
               <small>同一账号 30 分钟计一次</small>
             </div>
@@ -258,7 +305,11 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
           </div>
         )}
         {!live ? (
-          <div className="warning">相关授权已变更或账号已停用，站内播放与下载已暂停。</div>
+          <div className="warning">
+            {item.withdrawn
+              ? previewOnly ? '此内容已在小捷下架。' : '此内容已下架，记录仍保留。'
+              : '相关授权已变更或账号已停用，' + (previewOnly ? '预览已暂停。' : '站内播放与下载已暂停。')}
+          </div>
         ) : (
           !note && (
             <div className={'viewer ' + item.kind} key={item.preview_status}>
@@ -272,12 +323,14 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
                 <audio
                   src={fileUrl(item)}
                   controls
+                  controlsList={previewOnly ? 'nodownload' : undefined}
                   preload="metadata"
                   onError={() => setMediaError('暂时无法播放该音频')}
                 />
               ) : (
                 <video
                   controls
+                  controlsList={previewOnly ? 'nodownload' : undefined}
                   playsInline
                   preload="metadata"
                   onPlaying={play}
@@ -289,18 +342,30 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
             </div>
           )
         )}
-        {live && !note && !ready && (
+        {live && !note && !ready && !previewOnly && (
           <p className="hint">
             {item.preview_status === 'failed'
               ? '预览转换失败，原件已保存。'
               : '原件已保存，正在生成手机预览…'}
           </p>
         )}
-        {live && ready && mediaError && <p className="hint">{mediaError}，可尝试下载原件。</p>}
+        {live && ready && mediaError && (
+          <p className="hint">
+            {mediaError}
+            {canDownload ? '，可尝试下载原件。' : '。'}
+          </p>
+        )}
         <div className="titleblock">
           <div className="row wrap">
             <span className="tag">{labels[item.kind]}</span>
-            <span>{item.code}</span>
+            {previewOnly && <span className="tag">{note ? '小捷同步' : '小捷预览'}</span>}
+            {previewOnly && item.source_code && <span>小捷编号 {item.source_code}</span>}
+            {(!previewOnly || item.code !== item.source_code) && (
+              <span>
+                {previewOnly && '本站编号 '}
+                {item.code}
+              </span>
+            )}
             <span>
               {item.owner_name}
               {item.department ? ' · ' + item.department : ''}
@@ -309,12 +374,30 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
           <h2>{item.title}</h2>
           <p>
             {when(item.created_at, true)}
-            {item.size > 0 && ' · ' + weight(item.size)}
+            {item.size > 0 && (previewOnly ? ' · 原件 ' : ' · ') + weight(item.size)}
             {item.width > 0 && ' · ' + item.width + ' × ' + item.height}
             {item.duration > 0 && ' · ' + duration(item.duration)}
           </p>
         </div>
-        {item.url && (
+        {previewOnly && live && (
+          <div className="share wrap">
+            {site.source_url ? (
+              <a
+                href={sourceItem(site.source_url, item)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline"
+              >
+                <ExternalLink size={17} />
+                到小捷修改
+              </a>
+            ) : (
+              <span>请在小捷按编号查找和修改</span>
+            )}
+            {item.source_code && <Copy value={item.source_code} text="复制编号" />}
+          </div>
+        )}
+        {item.url && !item.withdrawn && (
           <div className="share">
             <a href={item.url} target="_blank" rel="noopener noreferrer" className="inline">
               <ExternalLink size={17} />
@@ -323,7 +406,7 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
             <Copy value={item.url} text="复制链接" />
           </div>
         )}
-        {item.body && <p className="body-copy">{item.body}</p>}
+        {item.body && !item.withdrawn && <p className="body-copy">{item.body}</p>}
         {item.tags && (
           <div className="taglist">
             {item.tags
@@ -343,13 +426,13 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
                 <ShieldCheck size={18} />
                 {terms[item.consent]}
               </span>
-              {item.user_id === user.id && (
+              {canChangeConsent && (
                 <button type="button" className="link" onClick={() => setRights(true)}>
                   变更授权
                 </button>
               )}
             </div>
-            {item.ai_status && item.ai_status !== 'none' && (
+            {!previewOnly && item.ai_status && item.ai_status !== 'none' && (
               <div className="ai">
                 <div className="between">
                   <b className="inline">
@@ -384,9 +467,12 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
             )}
           </section>
         )}
-        <Relation root={item} links={work ? item.sources : item.works} />
+        {(!previewOnly || (work ? item.sources : item.works)?.length > 0) && (
+          <Relation root={item} links={work ? item.sources : item.works} />
+        )}
+        {site.site === 'source' && canEdit && <Visibility item={item} save={save} />}
       </div>
-      {(canEdit || (!note && live && (!work || admin))) && (
+      {(canEdit || canDownload) && (
         <footer className="row">
           {canEdit && (
             <button type="button" className="secondary" onClick={() => setEdit(true)}>
@@ -394,7 +480,7 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
               {work ? '编辑及回填' : '编辑'}
             </button>
           )}
-          {live && !note && (!work || admin) && (
+          {canDownload && (
             <a className="primary grow" href={fileUrl(item, 'download')} download={item.filename}>
               <ArrowDownToLine size={18} />
               下载原件
@@ -402,8 +488,10 @@ function Content({ item, save }: { item: Detail; save: () => void }) {
           )}
         </footer>
       )}
-      {editing && <Edit item={item} close={() => setEdit(false)} save={finish} />}
-      {rights && <ChangeConsent item={item} close={() => setRights(false)} save={finish} />}
+      {canEdit && editing && <Edit item={item} close={() => setEdit(false)} save={finish} />}
+      {canChangeConsent && rights && (
+        <ChangeConsent item={item} close={() => setRights(false)} save={finish} />
+      )}
     </>
   )
 }

@@ -154,7 +154,7 @@ function Recorder({ add, active }: { add: (file: File) => void; active: (busy: b
 
 type Choice = Item & Source
 function uses(item: Item): Usage[] {
-  if (item.restricted || item.kind === 'work') return []
+  if (item.restricted || item.preview_only || item.kind === 'work') return []
   if (isNote(item.kind)) return ['灵感']
   if (item.consent === 'reference') return []
   const result: Usage[] =
@@ -282,8 +282,16 @@ function SourcePicker({ items, onChange }: { items: Choice[]; onChange: (items: 
                       {it.owner_name} · {it.title}
                     </b>
                     <small>
-                      {it.code} ·{' '}
-                      {isNote(it.kind) ? labels[it.kind] : it.restricted ? '已停用' : terms[it.consent]}
+                      {it.preview_only ? it.source_code || it.code : it.code} ·{' '}
+                      {it.preview_only
+                        ? '小捷同步，仅供查看'
+                        : it.withdrawn
+                          ? '已下架'
+                          : isNote(it.kind)
+                            ? labels[it.kind]
+                            : it.restricted
+                              ? '已停用'
+                              : terms[it.consent]}
                     </small>
                   </span>
                   {usage ? (

@@ -1,5 +1,7 @@
 # 从空白 Linux 主机部署方育素材中心
 
+已有双站部署请先阅读[用户、业务和预览同步](SYNC.md)，保留原有队列与独立业务数据。
+
 以下步骤使用一台带 systemd 的 Linux 主机、独立域名和本机磁盘。示例适用于 Python 3.12、SQLite 3.37+（需 FTS5 和 trigram）、Node.js 22.12+ 或 24、Nginx、Certbot 和 Docker Engine。构建示例使用常规用户和 sudo。所有路径、监听端口、服务名和 `media.example.org` 都是新安装示例，请按自己的环境替换。路由前缀统一使用 `/fy/`。
 
 ## 1. 运行结构

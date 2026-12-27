@@ -13,6 +13,7 @@ import {
   UploadCloud,
 } from 'lucide-react'
 import { api, errorText, HttpError, type AuthResult, type Kind, type Person } from './api'
+import { siteConfig, sourceCode, standalone, synced, type SiteConfig } from './site'
 import { AppContext, Avatar, Brand, Spinner, ErrorLine, useLoad } from './ui'
 import Auth from './Auth'
 import Upload from './Upload'
@@ -34,7 +35,12 @@ function RestoredMember({ id }: { id: string }) {
   return data ? <Library person={data} /> : <Spinner />
 }
 
-function Workspace({ user, logout }: { user: Person; logout: () => void }) {
+function Workspace({ user, site, ssoError, logout }: {
+  user: Person
+  site: SiteConfig
+  ssoError: boolean
+  logout: () => void
+}) {
   const [version, setVersion] = useState(0)
   const [path, setPath] = useState(location.hash.slice(1))
   const [member, selectMember] = useState<Person>()
@@ -44,9 +50,10 @@ function Workspace({ user, logout }: { user: Person; logout: () => void }) {
   const [msg, setMsg] = useState('')
   const timer = useRef<number>(0)
   const admin = user.role === 'admin'
+  const fromSource = synced(user)
   const nav = [
-    { id: 'home', label: admin ? '工作台' : '上传', icon: admin ? House : UploadCloud },
-    { id: 'library', label: admin ? '素材库' : '我的提交', icon: FolderOpen },
+    { id: 'home', label: admin ? '工作台' : fromSource ? '首页' : '上传', icon: admin || fromSource ? House : UploadCloud },
+    { id: 'library', label: admin ? '素材库' : user.source_admin ? '国内投稿' : '我的提交', icon: FolderOpen },
     { id: 'works', label: admin ? '成片库' : '相关成片', icon: Clapperboard },
     ...(admin ? [{ id: 'team', label: '团队', icon: UsersRound }] : []),
     { id: 'account', label: '我的', icon: UserRound },
@@ -89,9 +96,9 @@ function Workspace({ user, logout }: { user: Person; logout: () => void }) {
     ) : admin && page === 'analysis' ? (
       <BusinessReport key={path} initialId={/^\d+$/.test(arg) ? Number(arg) : undefined} />
     ) : selected.id === 'library' ? (
-      <Library key={path} initial={filter} />
+      <Library key={path} initial={filter} query={sourceCode(arg)} />
     ) : selected.id === 'works' ? (
-      <Library key="works" works />
+      <Library key={path} works query={sourceCode(arg)} />
     ) : selected.id === 'account' ? (
       <Account showInvite={arg === 'invite'} />
     ) : selected.id === 'team' ? (
@@ -111,6 +118,7 @@ function Workspace({ user, logout }: { user: Person; logout: () => void }) {
     <AppContext.Provider
       value={{
         user,
+        site,
         version,
         refresh: () => setVersion((v) => v + 1),
         create,
@@ -140,9 +148,14 @@ function Workspace({ user, logout }: { user: Person; logout: () => void }) {
             </a>
           </div>
         </header>
-        <main>{pageView}</main>
+        <main>
+          {ssoError && (
+            <div className="warning" role="alert">本次统一登录未完成。当前仍使用本站账号，请返回方育重新发起登录。</div>
+          )}
+          {pageView}
+        </main>
       </div>
-      {creating && <Upload kind={creating} close={() => create(undefined)} />}
+      {!fromSource && creating && <Upload kind={creating} close={() => create(undefined)} />}
       {manage && <ManageMember member={manage} close={() => setManage(undefined)} />}
       {stack.length > 0 && (
         <Details
@@ -163,38 +176,67 @@ function Workspace({ user, logout }: { user: Person; logout: () => void }) {
 }
 function App() {
   const [user, setUser] = useState<Person | null>()
+  const [site, setSite] = useState(standalone)
+  const [ssoError, setSsoError] = useState(() => new URLSearchParams(location.search).get('sso') === 'error')
   const [err, setErr] = useState('')
   const [tries, setTries] = useState(0)
   function logout() {
     history.replaceState(null, '', location.pathname)
     document.title = '方育素材中心'
+    setSsoError(false)
     setUser(null)
+  }
+  function login(result: AuthResult) {
+    if (ssoError) {
+      history.replaceState(null, '', location.pathname + location.hash)
+      setSite({ ...site, continue_url: null })
+    }
+    setSsoError(false)
+    setUser(result.user)
   }
   useEffect(() => {
     setErr('')
-    api<AuthResult>('/me').then(
-      (r) => setUser(r.user),
-      (e) => {
-        if (e instanceof HttpError && e.status === 401) logout()
-        else setErr(errorText(e))
-      },
-    )
+    const controller = new AbortController()
+    const request = <T,>(path: string) => api<T>(path, 'GET', undefined, controller.signal)
+    Promise.all([
+      request<SiteConfig>('/auth/config').catch((e) => {
+        if (e instanceof HttpError && e.status === 404) return standalone
+        throw e
+      }),
+      request<AuthResult>('/me').catch((e) => {
+        if (e instanceof HttpError && e.status === 401) return null
+        throw e
+      }),
+    ]).then(([config, me]) => {
+      if (controller.signal.aborted) return
+      setSite(siteConfig(config, new URL(location.href)))
+      setUser(me?.user ?? null)
+    }).catch((e) => {
+      if (!controller.signal.aborted) setErr(errorText(e))
+    })
     window.addEventListener('fy-expired', logout)
-    return () => window.removeEventListener('fy-expired', logout)
+    return () => {
+      controller.abort()
+      window.removeEventListener('fy-expired', logout)
+    }
   }, [tries])
-  if (user === undefined)
+  const continueTo = user && !ssoError && site.continue_url
+  useEffect(() => {
+    if (continueTo) location.replace(continueTo)
+  }, [continueTo])
+  if (user === undefined || continueTo)
     return (
       <div className="splash">
         <Brand />
         {err ? (
           <ErrorLine error={err} retry={() => setTries((i) => i + 1)} />
         ) : (
-          <Spinner text="正在打开素材中心" />
+          <Spinner text={continueTo ? '正在返回方育' : '正在打开素材中心'} />
         )}
       </div>
     )
-  if (!user) return <Auth onLogin={(r) => setUser(r.user)} />
-  return <Workspace user={user} logout={logout} />
+  if (!user) return <Auth site={site} ssoError={ssoError} onLogin={login} />
+  return <Workspace user={user} site={site} ssoError={ssoError} logout={logout} />
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useContext, createContext, type ReactNode } from 'react'
+import type { SiteConfig } from './site'
 import {
   Copy as CopyIcon,
   Image as Picture,
@@ -46,6 +47,7 @@ export const icons: Record<Kind, LucideIcon> = {
 }
 export type AppState = {
   user: Person
+  site: SiteConfig
   version: number
   refresh: () => void
   notify: (message: string) => void
@@ -285,7 +287,7 @@ export function Sheet({
 export function Thumb({ item }: { item: Item }) {
   return (
     <div className={'thumb ' + item.kind}>
-      {item.poster ? (
+      {item.poster && !item.withdrawn ? (
         <img loading="lazy" alt="" src={fileUrl(item, 'poster')} />
       ) : (
         <IconBox kind={item.kind} />
@@ -303,7 +305,7 @@ export function EntryRow({ item, onClick }: { item: Item; onClick?: () => void }
       <span className="entry-main">
         <b>{item.title}</b>
         <span className="entry-by">
-          {user.role === 'admin' && (
+          {(user.role === 'admin' || user.source_admin) && (
             <strong>
               {item.owner_name}
               <i>·</i>
@@ -313,7 +315,12 @@ export function EntryRow({ item, onClick }: { item: Item; onClick?: () => void }
           <i>·</i>
           {when(item.created_at)}
         </span>
-        {work ? (
+        {item.preview_only ? (
+          <span className="entry-meta">
+            {isNote(item.kind) ? '小捷同步' : '小捷预览'} · {item.source_code || item.code}
+            {!work && !isNote(item.kind) && ' · ' + terms[item.consent]}
+          </span>
+        ) : work ? (
           <span className="entry-meta">
             {item.source_count} 项关联 · 站内 {intl(item.views)} 次 · 外部{' '}
             {item.external_views === null ? '未填' : intl(item.external_views) + ' 次'}
@@ -327,9 +334,11 @@ export function EntryRow({ item, onClick }: { item: Item; onClick?: () => void }
         )}
       </span>
       <span className="entry-side">
-        {item.restricted ? (
+        {item.withdrawn ? (
+          <span className="tag warn">已下架</span>
+        ) : item.restricted ? (
           <span className="tag warn">已停用</span>
-        ) : user.role === 'employee' && !work ? (
+        ) : item.preview_only ? null : user.role === 'employee' && !work ? (
           <span className="tag good">{isNote(item.kind) ? '已提交' : '已上传'}</span>
         ) : !work && item.work_count > 0 ? (
           <Link2 size={17} className="accent" />

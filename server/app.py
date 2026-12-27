@@ -7,7 +7,7 @@ from flask import Flask, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import auth, insights, items, uploads
+from . import auth, insights, items, sso, uploads
 from .auth import bootstrap as bootstrap
 from .common import Problem, admin, web_only
 from .db import close_db, init_db
@@ -24,6 +24,7 @@ def create_app(data_dir=None, testing=False):
         TESTING=testing,
     )
     init_db(app.config["DATA"])
+    sso.configure(app)
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
     app.teardown_appcontext(close_db)
     app.before_request(auth.authorize)

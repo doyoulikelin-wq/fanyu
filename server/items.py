@@ -2,7 +2,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from flask import Blueprint, g, request
+from flask import Blueprint, current_app, g, request
 
 from .common import Problem, admin, data, field, page_args, require, web_only
 from .db import audit, now, one, query, run, transaction
@@ -27,21 +27,30 @@ TERMS = {
 # Re-evaluate each link against the owner's current permission, including disabled accounts.
 BLOCKED = """EXISTS(SELECT 1 FROM sources s JOIN items m ON m.id=s.source_id
    JOIN users owner ON owner.id=m.user_id WHERE s.work_id=i.id AND (
-   owner.active=0 OR (s.usage!='灵感' AND m.consent='reference') OR
+   owner.active=0 OR EXISTS(SELECT 1 FROM fy_visibility v WHERE v.item_id=m.id AND v.withdrawn)
+   OR (s.usage!='灵感' AND m.consent='reference') OR
    (s.usage IN ('形象合成','声音复刻') AND m.consent!='synthesis')))"""
 PARTICIPANT = """(i.user_id=? OR i.id IN (SELECT s.work_id FROM items a JOIN sources s
     ON s.source_id=a.id WHERE a.user_id=?))"""
+SYNC_SOURCE = "CASE WHEN json_valid(i.media_info) THEN json_extract(i.media_info,'$.sync_preview_source') END"
+WITHDRAWN = "EXISTS(SELECT 1 FROM fy_visibility v WHERE v.item_id=i.id AND v.withdrawn)"
 COLUMNS = f"""i.id,i.code,i.user_id,u.name owner_name,u.department,i.kind,i.title,i.body,i.tags,i.url,
     i.ai_text,i.ai_status,i.consent,i.filename,i.mime,i.size,i.duration,i.width,i.height,i.preview_status,i.created_at,
+    {SYNC_SOURCE} sync_preview_source,
     i.views,i.external_views,i.external_at,
     (SELECT count(*) FROM sources WHERE work_id=i.id) source_count,
     (SELECT count(DISTINCT work_id) FROM sources WHERE source_id=i.id) work_count,
-    (NOT u.active OR {BLOCKED}) restricted"""
+    {WITHDRAWN} withdrawn,(NOT u.active OR {WITHDRAWN} OR {BLOCKED}) restricted"""
 JOIN = " FROM items i JOIN users u ON u.id=i.user_id "
 
 
 def format_row(row):
     item = dict(row)
+    source = item.pop("sync_preview_source", None)
+    if source:
+        item["preview_only"] = True
+        item["source_code"] = f"{item['code'][0]}{source:06d}"
+    item["withdrawn"] = bool(item["withdrawn"])
     item["restricted"] = bool(item["restricted"])
     item["poster"] = (
         item["kind"] in ("image", "video", "work")
@@ -57,8 +66,11 @@ def get_item(iid):
     require(0 < iid < 2**63, "未找到这条内容", 404)
     record = one("SELECT " + COLUMNS + JOIN + "WHERE i.id=?", (iid,))
     require(record, "未找到这条内容", 404)
+    if record["sync_preview_source"] and not g.get("federated"):
+        admin()
     uid = g.user["id"]
-    if g.user["role"] != "admin" and uid != record["user_id"]:
+    source_admin = record["sync_preview_source"] and g.get("source_admin")
+    if g.user["role"] != "admin" and not source_admin and uid != record["user_id"]:
         require(
             record["kind"] == "work"
             and one(
@@ -84,7 +96,7 @@ def detail(iid):
             + "JOIN sources link ON link.source_id=i.id WHERE link.work_id=?"
         )
         args = [iid]
-        if g.user["role"] != "admin":
+        if g.user["role"] != "admin" and not (obj.get("preview_only") and g.get("source_admin")):
             sql += " AND i.user_id=?"
             args.append(g.user["id"])
         obj["sources"] = [format_row(r) for r in query(sql + " ORDER BY link.rowid", args)]
@@ -154,8 +166,13 @@ def validate_sources(sources):
         sid = s["id"]
         require((sid, usage) not in seen, "请勿重复添加同一素材的同一种用途")
         seen.add((sid, usage))
-        entry = one("SELECT i.kind,i.consent,i.code,u.active" + JOIN + "WHERE i.id=?", (sid,))
+        entry = one(
+            f"SELECT i.kind,i.consent,i.code,u.active,{SYNC_SOURCE} AS preview_source,{WITHDRAWN} withdrawn"
+            + JOIN + "WHERE i.id=?", (sid,)
+        )
         require(entry and entry["active"], "此来源不存在或所属账号已停用")
+        require(not entry["preview_source"], "国内站预览仅供查看", 403)
+        require(not entry["withdrawn"], "已下架素材不能用作来源", 403)
         require(
             usage in USAGES.get(entry["kind"], ()), "素材类型与用途不匹配，请检查 " + entry["code"]
         )
@@ -199,9 +216,13 @@ def listing():
     term = field(request.args, "q", 120)
     filters = []
     params = []
-    if g.user["role"] != "admin":
+    if g.get("source_admin"):
+        filters.append(f"({SYNC_SOURCE}) IS NOT NULL")
+    elif g.user["role"] != "admin":
         require(uid is None or uid == g.user["id"], "无权查看他人资料", 403)
         uid = g.user["id"]
+        if not g.get("federated"):
+            filters.append(f"({SYNC_SOURCE}) IS NULL")
     if uid is not None:
         require(0 < uid < 2**63, "员工编号有误")
         filters.append(PARTICIPANT)
@@ -223,6 +244,9 @@ def listing():
         else:
             match = "instr(lower(i.code||' '||i.title||' '||i.tags||' '||i.body||' '||i.url||' '||i.filename||' '||i.ai_text),?)"
             params.append(word.lower())
+        if (g.user["role"] == "admin" or g.get("federated")) and re.fullmatch(r"[MIDWmidw][0-9]{1,18}", word):
+            match = f"({match} OR (substr(i.code,1,1)=? AND ({SYNC_SOURCE})=?))"
+            params.extend([word[0].upper(), int(word[1:])])
         owner = "instr(lower(u.name||' '||u.department),?)"
         params.append(word.lower())
         if g.user["role"] == "admin":
@@ -271,6 +295,7 @@ def update(iid):
     obj = data()
     with transaction():
         entry = get_item(iid)
+        require(not entry.get("preview_only"), "请在国内站修改素材", 403)
         kind = entry["kind"]
         if kind == "work":
             admin()
@@ -312,6 +337,24 @@ def update(iid):
     return detail(iid)
 
 
+@bp.post("/items/<int:iid>/visibility")
+def visibility(iid):
+    web_only()
+    require(current_app.config.get("FY_SITE") == "source", "请到小捷站操作", 403)
+    value = data().get("withdrawn")
+    require(type(value) is bool, "请指定是否下架")
+    with transaction():
+        entry = get_item(iid)
+        require(not entry.get("preview_only"), "不能下架镜像", 403)
+        require(g.user["role"] == "admin" or entry["user_id"] == g.user["id"], "无权操作", 403)
+        if entry["withdrawn"] != value:
+            run("""INSERT INTO fy_visibility(item_id,withdrawn,revision) VALUES(?,?,1)
+                   ON CONFLICT(item_id) DO UPDATE SET withdrawn=excluded.withdrawn,revision=revision+1""",
+                (iid, int(value)))
+            audit("withdraw" if value else "restore", iid)
+    return detail(iid)
+
+
 @bp.post("/items/<int:iid>/play")
 def play(iid):
     web_only()
@@ -319,6 +362,8 @@ def play(iid):
     with transaction():
         work = get_item(iid)
         require(work["kind"] == "work" and not work["restricted"], "当前不可播放", 403)
+        if work.get("preview_only"):
+            return {"views": work["views"]}
         second = int(time.time())
         previous = one(
             "SELECT 1 FROM plays WHERE work_id=? AND viewer_id=? AND played_at>? LIMIT 1",
@@ -349,6 +394,7 @@ def stats():
 @bp.post("/items/<int:iid>/recognize")
 def recognize(iid):
     item = get_item(iid)
+    require(not item.get("preview_only"), "国内站预览仅供查看", 403)
     require(item["kind"] in MEDIA and not item["restricted"], "当前不可识别", 403)
     run("UPDATE items SET ai_status='pending' WHERE id=? AND ai_status='failed'", (iid,))
     return detail(iid)

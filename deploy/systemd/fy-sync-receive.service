@@ -1,0 +1,24 @@
+[Unit]
+Description=Fangyu private media sync receiver
+After=network.target fy.service
+
+[Service]
+Type=simple
+User=fyapp
+Group=fyapp
+WorkingDirectory=/opt/fy/app
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=FY_DATA=/var/lib/fy
+Environment=FY_SYNC_TOKEN_FILE=/etc/fy-sync/token
+ExecStart=/opt/fy/venv/bin/gunicorn --bind 127.0.0.1:19463 --workers 1 --threads 1 --timeout 240 --graceful-timeout 30 server.sync_receive:create_receiver()
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/fy
+
+[Install]
+WantedBy=multi-user.target

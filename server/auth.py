@@ -81,6 +81,8 @@ def start_session(uid):
 
 def authorize():
     g.user = None
+    if request.blueprint == "sso":
+        return  # These routes have their own protocol and session checks.
     header = request.headers.get("Authorization")
     if request.method not in ("GET", "HEAD", "OPTIONS") and not header:
         origin = request.headers.get("Origin")
@@ -120,6 +122,14 @@ def authorize():
         )
         require(row, "登录已失效，请重新登录", 401)
         g.user = public_user(row)
+        if g.user["username"].startswith("cn:"):
+            from .sso import verify_session
+
+            verify_session(digest(raw))
+            g.user["source_admin"] = bool(g.get("source_admin"))
+            if request.method not in ("GET", "HEAD", "OPTIONS"):
+                require(request.endpoint in {"auth.logout", "items.play"}, "请到小捷站操作", 403)
+            return
         if g.user.pop("expires") < epoch + DAYS - 86400:
             run("UPDATE sessions SET expires=? WHERE digest=?", (epoch + DAYS, digest(raw)))
             g.cookie = raw
@@ -179,6 +189,7 @@ def logout():
 
 @bp.post("/auth/register")
 def register():
+    require(current_app.config.get("FY_SITE") != "management", "请到小捷站注册", 403)
     obj = data()
     login = username(obj)
     name = field(obj, "name", 40, True)
@@ -324,7 +335,8 @@ def reset_user(uid):
     web_only()
     code = secrets.token_hex(5).upper()
     result = run(
-        "UPDATE users SET reset_hash=?,reset_until=? WHERE id=? AND role='employee' AND active",
+        "UPDATE users SET reset_hash=?,reset_until=? WHERE id=? AND role='employee' AND active "
+        "AND username NOT LIKE 'cn:%'",
         (digest(code), int(time.time()) + 1800, uid),
     )
     require(result.rowcount == 1, "未找到有效员工", 404)
@@ -339,6 +351,10 @@ def change_user(uid):
     active = data().get("active")
     require(isinstance(active, bool), "状态格式错误")
     with transaction():
+        if one("SELECT 1 FROM users WHERE id=? AND username LIKE 'cn:%'", (uid,)):
+            owner = one("SELECT active FROM sync_owners WHERE user_id=?", (uid,))
+            require(owner and (not active or owner["active"]), "请先在小捷站启用账号", 409)
+            run("UPDATE sync_owners SET disabled_by_source=0 WHERE user_id=?", (uid,))
         result = run(
             "UPDATE users SET active=?,reset_hash=NULL,reset_until=NULL WHERE id=? AND role='employee'",
             (int(active), uid),

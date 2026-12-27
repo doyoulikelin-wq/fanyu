@@ -1,0 +1,27 @@
+[Unit]
+Description=Fangyu employee and admin media preview delivery
+After=network-online.target fangyu-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fangyu
+Group=fangyu
+WorkingDirectory=/srv/fangyu/app
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=FY_DATA=/srv/fangyu/private
+Environment=FY_SYNC_ORIGIN=https://management.example.org
+Environment=FY_SYNC_TOKEN_FILE=/etc/fy-sync/token
+Environment=SSL_CERT_FILE=/etc/pki/tls/certs/ca-bundle.crt
+ExecStart=/srv/fangyu/venv/bin/python -m server.sync_send run
+Restart=on-failure
+RestartSec=8
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/fangyu/private/sync-outgoing
+
+[Install]
+WantedBy=multi-user.target

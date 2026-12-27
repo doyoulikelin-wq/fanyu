@@ -10,6 +10,8 @@ import {
   Layers3,
   Lightbulb,
   Plus,
+  ExternalLink,
+  RefreshCw,
   Search,
   UsersRound,
   Video,
@@ -25,6 +27,7 @@ import {
   type Person,
   type Stats,
 } from './api'
+import { synced } from './site'
 import {
   Avatar,
   Empty,
@@ -131,9 +134,21 @@ function useEntries(path: string) {
   return result
 }
 
+function SourceUpload() {
+  const { site } = useApp()
+  if (!site.source_url) return <span className="muted">请在小捷上传素材</span>
+  return (
+    <a className="primary" href={site.source_url + '#home'} target="_blank" rel="noopener noreferrer">
+      <ExternalLink size={18} />
+      到小捷上传
+    </a>
+  )
+}
+
 export function Home() {
   const { user, create } = useApp()
   const admin = user.role === 'admin'
+  const fromSource = synced(user)
   const { data, error, busy, retry } = useEntries('/items?kind=submissions&limit=6')
   return (
     <div className="page">
@@ -143,9 +158,13 @@ export function Home() {
           <p>
             {admin
               ? '团队素材与作品动态'
-              : user.department
-                ? user.department + ' · 选择下面的入口开始上传'
-                : '选择下面的入口开始上传'}
+              : user.source_admin
+                ? '这里可查看小捷同步的国内投稿。请到小捷修改内容。'
+                : fromSource
+                  ? '这里显示你在小捷提交的内容。新投稿需要一点时间才能同步。'
+                  : user.department
+                    ? user.department + ' · 选择下面的入口开始上传'
+                    : '选择下面的入口开始上传'}
           </p>
         </div>
         {admin && (
@@ -157,16 +176,25 @@ export function Home() {
       </div>
       {admin && <Summary />}
       {admin && <ManagementLinks />}
-      <section className="panel upload-hub">
-        <div className="section-head">
-          <h2>上传素材</h2>
-          <span className="subtle">单个文件最多 2 GB</span>
-        </div>
-        <Choices />
-      </section>
+      {fromSource ? (
+        <section className="panel between wrap">
+          <SourceUpload />
+          <button className="link inline" onClick={retry} disabled={busy}>
+            <RefreshCw size={16} /> 刷新提交
+          </button>
+        </section>
+      ) : (
+        <section className="panel upload-hub">
+          <div className="section-head">
+            <h2>上传素材</h2>
+            <span className="subtle">单个文件最多 2 GB</span>
+          </div>
+          <Choices />
+        </section>
+      )}
       <section className="panel">
         <div className="section-head">
-          <h2>{admin ? '团队最新提交' : '我的最近提交'}</h2>
+          <h2>{admin ? '团队最新提交' : user.source_admin ? '国内最新投稿' : '我的最近提交'}</h2>
           <a className="link inline" href="#library">
             查看全部
             <ChevronRight size={16} />
@@ -225,16 +253,19 @@ function Pager({
 export function Library({
   works = false,
   initial = 'all',
+  query = '',
   person,
 }: {
   works?: boolean
   initial?: Filter
+  query?: string
   person?: Person
 }) {
-  const { user, create } = useApp()
+  const { user, site, create } = useApp()
   const admin = user.role === 'admin'
+  const fromSource = synced(user)
   const [filter, setFilter] = useState<Filter>(works ? 'work' : initial)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(query)
   const [page, setPage] = useState(1)
   const search = useDelayed(q)
   const [adding, add] = useState(false)
@@ -258,7 +289,7 @@ export function Library({
         : '相关成片'
       : admin
         ? '素材与灵感'
-        : '我的提交'
+        : user.source_admin ? '国内投稿' : '我的提交'
   return (
     <div className="page">
       {person && (
@@ -272,17 +303,18 @@ export function Library({
           <h1>{title}</h1>
           <p>
             {person
-              ? person.department + ' · ' + person.username
+              ? [synced(person) && '小捷同步', person.department, person.username].filter(Boolean).join(' · ')
               : works
                 ? admin
                   ? '查看播放数据，追溯每一份素材。'
                   : '在这里查看使用了你素材或灵感的作品。'
-                : admin
+                : admin || user.source_admin
                   ? '按员工、编号、标题或识别内容查找。'
                   : '查看已上传的文件和已提交的灵感。'}
           </p>
         </div>
-        {!person && (!works || admin) && (
+        {!person && !works && fromSource && <SourceUpload />}
+        {!person && !fromSource && (!works || admin) && (
           <button className="primary" onClick={() => (works ? create('work') : add(true))}>
             <Plus size={19} />
             {works ? '上传成片' : '新建'}
@@ -312,6 +344,11 @@ export function Library({
         <div className="count">
           <span>共 {data?.total ?? '–'} 项</span>
           {busy && data && <small>更新中…</small>}
+          {site.site === 'management' && !busy && (
+            <button className="link inline" onClick={retry}>
+              <RefreshCw size={15} /> 刷新
+            </button>
+          )}
         </div>
         {error ? (
           <ErrorLine error={error} retry={retry} />
@@ -346,7 +383,7 @@ export function Library({
           />
         )}
       </section>
-      {adding && (
+      {adding && !fromSource && (
         <Sheet title="选择提交类型" close={() => add(false)}>
           <div
             className="sheet-body"
@@ -385,7 +422,7 @@ function WorkStats() {
 }
 
 export function Team({ manage }: { manage: (p: Person) => void }) {
-  const { version, profile } = useApp()
+  const { version, profile, site } = useApp()
   const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
   const search = useDelayed(q)
@@ -400,10 +437,17 @@ export function Team({ manage }: { manage: (p: Person) => void }) {
           <h1>团队成员</h1>
           <p>选择成员，查看上传记录和关联成片。</p>
         </div>
-        <a className="secondary" href="#account/invite">
-          <UsersRound size={18} />
-          邀请员工
-        </a>
+        {site.site === 'management' ? (
+          <button className="secondary" onClick={retry} disabled={busy}>
+            <RefreshCw size={18} />
+            刷新成员
+          </button>
+        ) : (
+          <a className="secondary" href="#account/invite">
+            <UsersRound size={18} />
+            邀请员工
+          </a>
+        )}
       </div>
       <section className="panel library">
         <SearchBox
@@ -430,6 +474,7 @@ export function Team({ manage }: { manage: (p: Person) => void }) {
                   <div className="person-title">
                     <b>{p.name}</b>
                     {p.role === 'admin' && <span className="tag">管理员</span>}
+                    {synced(p) && <span className="tag">小捷同步</span>}
                     {!p.active && <span className="tag warn">已停用</span>}
                   </div>
                   <p>
